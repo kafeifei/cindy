@@ -1637,3 +1637,49 @@ it('resumes a 429-then-AUTH_REQUIRED FIFO queue on auth recovery while honoring 
     vi.useRealTimers();
   }
 });
+
+it('refuses coordinated edit on a failed standalone sticker without persisting editHold and keeps retry working', async () => {
+  const bridge = coordinatedBridge();
+  const editActions: string[] = [];
+  const originalCommand = mocks.command!;
+  mocks.command = async (request) => {
+    if (request.action === 'edit') editActions.push(request.action);
+    return originalCommand(request);
+  };
+  mocks.send.mockResolvedValueOnce({ ok: false, errorCode: 'INTERNAL', message: '' });
+  await enqueueBotGroupSend(draft(
+    { text: '' },
+    {
+      draft: '',
+      files: [{
+        id: 'sticker-att-1',
+        name: 'wave.gif',
+        path: 'clipboard://sticker-s1',
+        ext: '.gif',
+        size: 128,
+        category: 'image',
+        mimeType: 'image/gif',
+        url: `cindy-media://blobs/${'a'.repeat(64)}.gif`,
+        originalName: 'wave.gif',
+      }],
+    },
+  ));
+  await flush();
+
+  const restore = vi.fn(() => false);
+  const prepareRestore = vi.fn(() => () => true);
+  registerBotGroupComposer('g1', { restore, prepareRestore, notifyFailed: vi.fn() });
+
+  expect(await editBotGroupSend('g1', 'c1')).toBe(false);
+  expect(editActions).toEqual([]);
+  expect(prepareRestore).not.toHaveBeenCalled();
+  expect(restore).not.toHaveBeenCalled();
+  expect((await bridge.snapshot()).entries[0]).toMatchObject({ status: 'failed', retryable: true });
+  expect((await bridge.snapshot()).entries[0]?.editHold).toBeUndefined();
+
+  mocks.send.mockResolvedValueOnce({ ok: true, messageId: 'm-retry' });
+  retryBotGroupSend('g1', 'c1');
+  await flush();
+  expect(mocks.send).toHaveBeenCalledTimes(2);
+  expect((await bridge.snapshot()).entries[0]).toMatchObject({ status: 'sent', messageId: 'm-retry' });
+});

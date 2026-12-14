@@ -14370,6 +14370,22 @@
         "newTopic": "Novo tópico",
         "closeNewTopic": "Fechar editor de tópico"
       },
+      "stickers": {
+        "buttonLabel": "Minhas figurinhas",
+        "title": "Minhas figurinhas",
+        "add": "Adicionar",
+        "addFirst": "Adicionar imagem",
+        "emptyHint": "Adicione imagens locais PNG, GIF ou WebP e clique para enviar na hora.",
+        "loading": "Carregando…",
+        "sendLabel": "Enviar figurinha {{name}}",
+        "removeLabel": "Remover figurinha {{name}}",
+        "unsupportedType": "Apenas imagens PNG, GIF e WebP são aceitas.",
+        "tooLarge": "As figurinhas devem ter até {{max}} MB.",
+        "limitReached": "Você pode salvar até {{max}} figurinhas. Remova uma para adicionar mais.",
+        "addFailed": "Não foi possível adicionar a figurinha. Tente novamente.",
+        "removeFailed": "Não foi possível remover a figurinha. Tente novamente.",
+        "loadFailed": "Não foi possível carregar as figurinhas. Tente novamente."
+      },
       "outbox": {
         "sending": "Enviando…",
         "failed": "Não enviado",

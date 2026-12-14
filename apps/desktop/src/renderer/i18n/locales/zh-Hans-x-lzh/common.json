@@ -14178,6 +14178,22 @@
         "newTopic": "新启一题",
         "closeNewTopic": "敛此撰框"
       },
+      "stickers": {
+        "buttonLabel": "吾之表情",
+        "title": "吾之表情",
+        "add": "添",
+        "addFirst": "添本机图",
+        "emptyHint": "可纳本机 PNG、GIF、WebP 图，点之即发",
+        "loading": "载入中…",
+        "sendLabel": "发此表情 {{name}}",
+        "removeLabel": "去此表情 {{name}}",
+        "unsupportedType": "唯纳 PNG、GIF 或 WebP 图",
+        "tooLarge": "表情之图不得逾 {{max}} MB",
+        "limitReached": "至多存 {{max}} 枚表情，先去旧者方可再添",
+        "addFailed": "添表情未成，稍后再试",
+        "removeFailed": "去表情未成，稍后再试",
+        "loadFailed": "载表情未成，稍后再试"
+      },
       "outbox": {
         "sending": "方遣…",
         "failed": "未遣出",

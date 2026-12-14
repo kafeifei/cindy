@@ -78,7 +78,8 @@ export type MediaRefKind =
   | 'integration-cache'
   | 'profile-avatar'
   | 'bot-avatar'
-  | 'bot-group-attachment';
+  | 'bot-group-attachment'
+  | 'bot-group-sticker';
 export type MediaOriginKind = 'ghost' | 'tool' | 'user' | 'integration';
 
 export interface RecordBlobParams {

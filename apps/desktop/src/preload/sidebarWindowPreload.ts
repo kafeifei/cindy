@@ -839,6 +839,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('maker:bot-group:get', groupId, options),
     stopBotGroupRound: (groupId: string, scope?: 'all'): Promise<unknown> =>
       ipcRenderer.invoke('maker:bot-group:stop', groupId, scope),
+    botGroupStickers: {
+      list: (): Promise<unknown> => ipcRenderer.invoke('maker:bot-group:stickers-list'),
+      add: (input: unknown): Promise<unknown> => ipcRenderer.invoke('maker:bot-group:stickers-add', input),
+      remove: (input: unknown): Promise<unknown> => ipcRenderer.invoke('maker:bot-group:stickers-remove', input),
+    },
     onBotGroupChanged: (cb: (payload: unknown, ownerStamp?: unknown) => void): (() => void) =>
       onPayloadWithMetadata('maker:bot-group:changed', cb),
     getCompanionCloudState: (): Promise<unknown> => ipcRenderer.invoke('maker:companion-cloud:state'),

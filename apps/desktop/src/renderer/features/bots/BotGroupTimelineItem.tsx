@@ -26,7 +26,13 @@ import { BotGroupMessageEditBox } from './BotGroupMessageEditBox';
 import { BotGroupThreadPreview, BotGroupThreadShareQuote, BotGroupTopicCardFooter, botGroupThreadShareLabel } from './BotGroupThreadViews';
 import type { BotGroupInlineEditProps } from './useBotGroupMessageEdit';
 import { toast } from '@/lib/toast';
-import { discardFailedBotGroupSend, editBotGroupSend, retryBotGroupSend, type BotGroupOutboxEntry } from './botGroupOutbox';
+import {
+  discardFailedBotGroupSend,
+  editBotGroupSend,
+  isStandaloneStickerOutboxEntry,
+  retryBotGroupSend,
+  type BotGroupOutboxEntry,
+} from './botGroupOutbox';
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 
 import { formatBotTimelineClock, formatBotTimelineDate, formatBotTimelineInlineTime } from '@cindy/maker-shared/botTimeline';
@@ -1164,22 +1170,24 @@ function BotGroupOutboxStatus({ entry, readOnly, align = 'end' }: { entry: BotGr
             {entry.errorKey === 'newChat.remoteOutbox.deliveryUnconfirmed'
               ? t('newChat.remoteOutbox.deliveryUnconfirmed') : t('bots.groupChat.outbox.failed')}
           </span>
-          <Button
-            variant="secondary"
-            size="sm"
-            compact
-            type="button"
-            disabled={readOnly || editing}
-            onClick={async () => {
-              setEditing(true);
-              try {
-                if (!await editBotGroupSend(entry.input.groupId, entry.input.clientId)) toast.warning(t('bots.groupChat.outbox.editBlocked'));
-              } catch { toast.error(t('bots.groupChat.composer.sendFailed')); }
-              finally { setEditing(false); }
-            }}
-          >
-            {t('bots.groupChat.outbox.edit')}
-          </Button>
+          {!isStandaloneStickerOutboxEntry(entry) ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              compact
+              type="button"
+              disabled={readOnly || editing}
+              onClick={async () => {
+                setEditing(true);
+                try {
+                  if (!await editBotGroupSend(entry.input.groupId, entry.input.clientId)) toast.warning(t('bots.groupChat.outbox.editBlocked'));
+                } catch { toast.error(t('bots.groupChat.composer.sendFailed')); }
+                finally { setEditing(false); }
+              }}
+            >
+              {t('bots.groupChat.outbox.edit')}
+            </Button>
+          ) : null}
           {entry.retryable !== false ? (
             <Button variant="secondary" size="sm" compact type="button" disabled={readOnly || editing} onClick={() => retryBotGroupSend(entry.input.groupId, entry.input.clientId)}>
               <RefreshCcw size={13} />

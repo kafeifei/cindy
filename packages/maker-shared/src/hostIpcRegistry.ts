@@ -1,6 +1,24 @@
 import * as domains from './hostIpcDomains/index.js';
 import { createHostIpcDocumentPolicy, type HostIpcDocumentScope } from './hostIpcDocumentPolicy.js';
 
+export {
+  BOT_GROUP_STICKER_ADD_BODY_LIMIT,
+  BOT_GROUP_STICKER_ADD_CHANNEL,
+  BOT_GROUP_STICKER_BASE64_LIMIT,
+  BOT_GROUP_STICKER_LIST_CHANNEL,
+  BOT_GROUP_STICKER_MAX_BYTES,
+  BOT_GROUP_STICKER_MAX_COUNT,
+  BOT_GROUP_STICKER_MIME_TYPES,
+  BOT_GROUP_STICKER_REMOVE_CHANNEL,
+  type BotGroupSticker,
+  type BotGroupStickerAddInput,
+  type BotGroupStickerAddResult,
+  type BotGroupStickerErrorCode,
+  type BotGroupStickerExt,
+  type BotGroupStickerFailure,
+  type BotGroupStickerListResult,
+  type BotGroupStickerMimeType,
+} from './hostIpcEntries/botGroupStickers.js';
 export { BOT_RESOURCES_IPC } from './hostIpcEntries/botResources.js';
 export { isCompanionCloudChannel, isCompanionCloudReadChannel } from './hostIpcEntries/companionCloud.js';
 export { MAKER_SCHEDULE_PATCH_CLEAR_KEYS } from './hostIpcEntries/makerSchedule.js';

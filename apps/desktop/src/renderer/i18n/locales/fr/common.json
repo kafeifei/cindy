@@ -14370,6 +14370,22 @@
         "newTopic": "Nouveau sujet",
         "closeNewTopic": "Fermer la zone de saisie"
       },
+      "stickers": {
+        "buttonLabel": "Mes autocollants",
+        "title": "Mes autocollants",
+        "add": "Ajouter",
+        "addFirst": "Ajouter une image",
+        "emptyHint": "Ajoutez des images locales PNG, GIF ou WebP puis cliquez pour les envoyer directement.",
+        "loading": "Chargement…",
+        "sendLabel": "Envoyer l’autocollant {{name}}",
+        "removeLabel": "Supprimer l’autocollant {{name}}",
+        "unsupportedType": "Seules les images PNG, GIF et WebP sont prises en charge.",
+        "tooLarge": "Les autocollants doivent faire {{max}} Mo ou moins.",
+        "limitReached": "Vous pouvez enregistrer jusqu’à {{max}} autocollants. Supprimez-en un pour en ajouter d’autres.",
+        "addFailed": "Impossible d’ajouter l’autocollant. Réessayez.",
+        "removeFailed": "Impossible de supprimer l’autocollant. Réessayez.",
+        "loadFailed": "Impossible de charger les autocollants. Réessayez."
+      },
       "outbox": {
         "sending": "Envoi…",
         "failed": "Non envoyé",

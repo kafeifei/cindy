@@ -1432,6 +1432,7 @@ import {
 } from './appearance-settings-ipc.js';
 import { applyDockIcon } from './app-icon.js';
 import { admitBillingMainWindowFrame } from './billing/admission.js';
+import { registerBotGroupStickersIpc } from './maker-ipc/botGroupStickersIpc.desktop.js';
 import { registerOrcaSavedTeamsIpc } from './maker-ipc/orcaSavedTeamsIpc.desktop.js';
 import { openHostBillingPortal, registerBillingIpc } from './billing/index.js';
 import {
@@ -7793,6 +7794,7 @@ const registerIpcHandlers = () => {
         waitForAccountProviderModelsReady: waitForCurrentAccountProviderModelsReady,
         onProviderModelAutoRefreshConfigured: markMakerProviderRefreshConfigured,
       });
+      registerBotGroupStickersIpc(ipcMain, { profileDir: app.getPath('userData') });
       registerOrcaSavedTeamsIpc(ipcMain, {
         profileDir: app.getPath('userData'),
         canImport: !app.isPackaged && Boolean(MAIN_WINDOW_VITE_DEV_SERVER_URL),

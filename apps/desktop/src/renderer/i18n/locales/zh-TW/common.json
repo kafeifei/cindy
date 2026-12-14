@@ -14178,6 +14178,22 @@
         "newTopic": "新增話題",
         "closeNewTopic": "收合發文框"
       },
+      "stickers": {
+        "buttonLabel": "我的貼圖",
+        "title": "我的貼圖",
+        "add": "新增",
+        "addFirst": "新增本機圖片",
+        "emptyHint": "支援新增本機 PNG、GIF、WebP 圖片，點擊即可直接傳送",
+        "loading": "載入中…",
+        "sendLabel": "傳送貼圖 {{name}}",
+        "removeLabel": "移除貼圖 {{name}}",
+        "unsupportedType": "僅支援 PNG、GIF 或 WebP 圖片",
+        "tooLarge": "貼圖圖片不能超過 {{max}} MB",
+        "limitReached": "最多可儲存 {{max}} 張貼圖，請先移除不需要的",
+        "addFailed": "未能新增貼圖，請稍後重試",
+        "removeFailed": "未能移除貼圖，請稍後重試",
+        "loadFailed": "未能載入貼圖，請稍後重試"
+      },
       "outbox": {
         "sending": "傳送中…",
         "failed": "沒有送出",

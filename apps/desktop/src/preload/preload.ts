@@ -7135,6 +7135,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
       execution?: import('../shared/botGroupOutboxStorage').BotGroupOutboxExecution,
     ): Promise<import('../shared/botGroupChat').BotGroupSendResult> =>
       ipcRenderer.invoke('maker:bot-group:send', input, execution),
+    botGroupStickers: {
+      list: (): Promise<import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerListResult> =>
+        ipcRenderer.invoke('maker:bot-group:stickers-list'),
+      add: (
+        input: import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerAddInput,
+      ): Promise<import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerAddResult> =>
+        ipcRenderer.invoke('maker:bot-group:stickers-add', input),
+      remove: (
+        input: { id: string },
+      ): Promise<import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerListResult> =>
+        ipcRenderer.invoke('maker:bot-group:stickers-remove', input),
+    },
     chatDisplayCache: (request: import('../shared/chatDisplayCache').ChatDisplayCacheRequest): Promise<unknown> =>
       ipcRenderer.invoke('maker:chat:display-cache', request),
     botGroupOutbox: (input: import('../shared/botGroupOutboxStorage').BotGroupOutboxStorageRequest): Promise<import('../shared/botGroupOutboxStorage').BotGroupOutboxStoredEntry[]> =>

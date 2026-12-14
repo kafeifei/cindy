@@ -14178,6 +14178,22 @@
         "newTopic": "新しいトピック",
         "closeNewTopic": "作成欄を閉じる"
       },
+      "stickers": {
+        "buttonLabel": "マイスタンプ",
+        "title": "マイスタンプ",
+        "add": "追加",
+        "addFirst": "ローカル画像を追加",
+        "emptyHint": "ローカルの PNG・GIF・WebP 画像を追加すると、クリックですぐ送信できます。",
+        "loading": "読み込み中…",
+        "sendLabel": "スタンプを送信 {{name}}",
+        "removeLabel": "スタンプを削除 {{name}}",
+        "unsupportedType": "PNG・GIF・WebP 画像のみ対応しています。",
+        "tooLarge": "スタンプ画像は {{max}} MB 以下にしてください。",
+        "limitReached": "保存できるスタンプは最大 {{max}} 個です。不要なものを削除してください。",
+        "addFailed": "スタンプを追加できませんでした。後でもう一度お試しください。",
+        "removeFailed": "スタンプを削除できませんでした。後でもう一度お試しください。",
+        "loadFailed": "スタンプを読み込めませんでした。後でもう一度お試しください。"
+      },
       "outbox": {
         "sending": "送信中…",
         "failed": "送信できませんでした",

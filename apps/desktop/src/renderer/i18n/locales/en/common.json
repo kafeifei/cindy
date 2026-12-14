@@ -14246,6 +14246,22 @@
         "newTopic": "New topic",
         "closeNewTopic": "Close topic composer"
       },
+      "stickers": {
+        "buttonLabel": "My stickers",
+        "title": "My stickers",
+        "add": "Add",
+        "addFirst": "Add image",
+        "emptyHint": "Add local PNG, GIF, or WebP images and click to send right away.",
+        "loading": "Loading…",
+        "sendLabel": "Send sticker {{name}}",
+        "removeLabel": "Remove sticker {{name}}",
+        "unsupportedType": "Only PNG, GIF, and WebP images are supported.",
+        "tooLarge": "Stickers must be {{max}} MB or smaller.",
+        "limitReached": "You can save up to {{max}} stickers. Remove one to add more.",
+        "addFailed": "Couldn’t add sticker. Try again.",
+        "removeFailed": "Couldn’t remove sticker. Try again.",
+        "loadFailed": "Couldn’t load stickers. Try again."
+      },
       "outbox": {
         "sending": "Sending…",
         "failed": "Not sent",

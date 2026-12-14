@@ -1,0 +1,7 @@
+{
+  "replyChannels": [
+    "maker:bot-group:stickers-add",
+    "maker:bot-group:stickers-list",
+    "maker:bot-group:stickers-remove"
+  ]
+}

@@ -14370,6 +14370,22 @@
         "newTopic": "Nuevo tema",
         "closeNewTopic": "Cerrar cuadro de tema"
       },
+      "stickers": {
+        "buttonLabel": "Mis stickers",
+        "title": "Mis stickers",
+        "add": "Añadir",
+        "addFirst": "Añadir imagen",
+        "emptyHint": "Añade imágenes locales PNG, GIF o WebP y haz clic para enviarlas al instante.",
+        "loading": "Cargando…",
+        "sendLabel": "Enviar sticker {{name}}",
+        "removeLabel": "Quitar sticker {{name}}",
+        "unsupportedType": "Solo se admiten imágenes PNG, GIF y WebP.",
+        "tooLarge": "Los stickers deben pesar {{max}} MB o menos.",
+        "limitReached": "Puedes guardar hasta {{max}} stickers. Quita uno para añadir más.",
+        "addFailed": "No se pudo añadir el sticker. Inténtalo de nuevo.",
+        "removeFailed": "No se pudo quitar el sticker. Inténtalo de nuevo.",
+        "loadFailed": "No se pudieron cargar los stickers. Inténtalo de nuevo."
+      },
       "outbox": {
         "sending": "Enviando…",
         "failed": "No enviado",

@@ -14,6 +14,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { Paperclip, Plus, Users, X } from 'lucide-react';
+import type { BotGroupSticker } from '@cindy/maker-shared/host-ipc-registry';
 import { useTranslation } from 'react-i18next';
 
 import { AttachmentRejectionStrip, ThumbnailStrip } from '@/components/new-chat/ComposerAttachments';
@@ -70,6 +71,7 @@ import {
   type ChatServerApi,
 } from '../../../shared/botGroupChat';
 import { BotGroupQuotePreview } from './BotGroupQuote';
+import { BotGroupStickerPicker } from './BotGroupStickerPicker';
 import {
   botGroupAttachmentSignature,
   botGroupAttachmentPreview,
@@ -84,7 +86,13 @@ import {
   type BotGroupComposerPlanState,
 } from './botGroupPresentation';
 import { botGroupApi } from './botGroupStore';
-import { botGroupSendSignature, enqueueBotGroupSend, registerBotGroupComposer } from './botGroupOutbox';
+import {
+  BOT_GROUP_STICKER_FILE_PATH_PREFIX,
+  botGroupSendSignature,
+  enqueueBotGroupSend,
+  isStandaloneStickerOutboxEntry,
+  registerBotGroupComposer,
+} from './botGroupOutbox';
 import {
   getBotGroupThreadReplyAttempt, setBotGroupThreadReplyAttempt, updateBotGroupThreadReplyAttempt,
   useBotGroupThreadReplyAttempt, type BotGroupThreadReplyAttempt,
@@ -524,6 +532,7 @@ export function BotGroupComposer({
             && attachmentsRef.current.length === 0 && !divisionRef.current;
         },
         restore: (entry) => {
+          if (isStandaloneStickerOutboxEntry(entry)) return false;
           if (ownsVoiceDraft() || textRef.current || topicTitleRef.current || attachmentsRef.current.length > 0 || divisionRef.current) return false;
           groupAttemptRef.current = { clientId: entry.input.clientId, signature: entry.signature,
             ...(entry.editHold ? { editSource: { groupId: entry.input.groupId, clientId: entry.input.clientId,
@@ -636,6 +645,86 @@ export function BotGroupComposer({
       attachmentsRef.current = [];
     }
     onSending?.();
+  };
+
+  const sendSticker = async (sticker: BotGroupSticker) => {
+    if (disabled || sendingRef.current || voice.isBusy) return;
+    if (!hasMembers) {
+      toast.error(t('bots.groupChat.composer.noMembers'));
+      return;
+    }
+    const stickerFile: AttachedFile = {
+      id: crypto.randomUUID(),
+      name: sticker.name,
+      path: `${BOT_GROUP_STICKER_FILE_PATH_PREFIX}${sticker.id}`,
+      ext: sticker.ext,
+      size: sticker.size,
+      category: 'image',
+      mimeType: sticker.mimeType,
+      url: sticker.url,
+      originalName: sticker.name,
+    };
+    const mentions: BotGroupMention = { all: false, botIds: [] };
+    if (thread) {
+      if (!sendReply) return;
+      groupMask?.participate();
+      const clientId = crypto.randomUUID();
+      const owner = getDataOwnerGeneration();
+      onSendStart?.({ clientId, text: '', mentions, attachments: [botGroupAttachmentPreview(stickerFile)], quote: null });
+      try {
+        const result = await sendReply({
+          text: '',
+          clientId,
+          mentions,
+          attachments: toBotGroupAttachmentInputs([stickerFile]),
+        });
+        if (!isDataOwnerGenerationCurrent(owner) || !isDraftDiscardTokenCurrent(discardTokenRef.current)) return;
+        if (!result.ok) {
+          onSendSettled?.(clientId, { ok: false });
+          toast.error(t(chatErrorKey(result.errorCode)));
+          return;
+        }
+        onSendSettled?.(clientId, { ok: true, messageId: result.messageId });
+        onSent?.();
+      } catch {
+        if (isDataOwnerGenerationCurrent(owner) && isDraftDiscardTokenCurrent(discardTokenRef.current)) {
+          onSendSettled?.(clientId, { ok: false });
+          toast.error(t('bots.groupChat.server.requestFailed'));
+        }
+      }
+      return;
+    }
+    if (!botGroupApi()) {
+      toast.error(t('bots.groupChat.composer.sendFailed'));
+      return;
+    }
+    groupMask?.participate();
+    const fields = {
+      groupId,
+      ...(conversationKind ? { conversationKind } : {}),
+      text: '',
+      mentions,
+    };
+    const files: readonly AttachedFile[] = [stickerFile];
+    const clientId = crypto.randomUUID();
+    const signature = botGroupSendSignature({ ...fields, clientId: '' }, botGroupAttachmentSignature(files));
+    try {
+      const saved = enqueueBotGroupSend({
+        input: { ...fields, clientId },
+        signature,
+        draft: '',
+        tracked: [],
+        quote: null,
+        files,
+        attachmentScope,
+        enqueueOperationId: crypto.randomUUID(),
+      });
+      if (botGroupApi()?.botGroupOutboxCommand || botGroupApi()?.botGroupOutbox) await saved;
+      else void saved.catch(() => undefined);
+      onSending?.();
+    } catch {
+      toast.error(t('bots.groupChat.composer.sendFailed'));
+    }
   };
 
   const addDraftAttachments = (files: File[], clipboardImages: File[] = []) => {
@@ -1013,6 +1102,11 @@ export function BotGroupComposer({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <BotGroupStickerPicker
+                disabled={disabled || sending || voice.isBusy}
+                onSelect={(sticker) => void sendSticker(sticker)}
+                onReturnFocus={() => textareaRef.current?.focus()}
+              />
               {footerStart?.(sending)}
               {groupMask && !thread && conversationKind !== 'direct' && <GroupMaskIndicator groupId={groupId} onTakeOver={() => textareaRef.current?.focus()} />}
               <span className="min-w-0 truncate text-12 text-[var(--text-tertiary)]" aria-live="polite">

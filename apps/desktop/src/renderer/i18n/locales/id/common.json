@@ -14231,6 +14231,22 @@
         "newTopic": "Topik baru",
         "closeNewTopic": "Tutup kolom topik"
       },
+      "stickers": {
+        "buttonLabel": "Stiker saya",
+        "title": "Stiker saya",
+        "add": "Tambah",
+        "addFirst": "Tambah gambar",
+        "emptyHint": "Tambahkan gambar lokal PNG, GIF, atau WebP lalu klik untuk langsung mengirim.",
+        "loading": "Memuat…",
+        "sendLabel": "Kirim stiker {{name}}",
+        "removeLabel": "Hapus stiker {{name}}",
+        "unsupportedType": "Hanya gambar PNG, GIF, dan WebP yang didukung.",
+        "tooLarge": "Ukuran stiker maksimal {{max}} MB.",
+        "limitReached": "Kamu bisa menyimpan hingga {{max}} stiker. Hapus salah satu untuk menambah lagi.",
+        "addFailed": "Gagal menambahkan stiker. Coba lagi.",
+        "removeFailed": "Gagal menghapus stiker. Coba lagi.",
+        "loadFailed": "Gagal memuat stiker. Coba lagi."
+      },
       "outbox": {
         "sending": "Mengirim…",
         "failed": "Tidak terkirim",

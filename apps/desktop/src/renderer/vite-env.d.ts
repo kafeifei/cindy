@@ -6573,6 +6573,15 @@ interface ElectronAPI {
       input: import('../shared/botGroupChat').BotGroupSendInput,
       execution?: import('../shared/botGroupOutboxStorage').BotGroupOutboxExecution,
     ) => Promise<import('../shared/botGroupChat').BotGroupSendResult>;
+    botGroupStickers?: {
+      list: () => Promise<import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerListResult>;
+      add: (
+        input: import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerAddInput,
+      ) => Promise<import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerAddResult>;
+      remove: (
+        input: { id: string },
+      ) => Promise<import('@cindy/maker-shared/host-ipc-registry').BotGroupStickerListResult>;
+    };
     chatDisplayCache: (request: import('../shared/chatDisplayCache').ChatDisplayCacheRequest) => Promise<unknown>;
     botGroupOutbox: (input: import('../shared/botGroupOutboxStorage').BotGroupOutboxStorageRequest) => Promise<import('../shared/botGroupOutboxStorage').BotGroupOutboxStoredEntry[]>;
     botGroupOutboxCommand: (input: import('../shared/botGroupOutboxStorage').BotGroupOutboxCommandRequest) => Promise<import('../shared/botGroupOutboxStorage').BotGroupOutboxCommandResult>;

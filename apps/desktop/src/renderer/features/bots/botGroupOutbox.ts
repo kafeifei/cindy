@@ -66,6 +66,12 @@ export interface BotGroupOutboxEntry extends BotGroupOutboxDraft {
   legacyNeedsExplicitSubmit?: boolean;
 }
 
+export const BOT_GROUP_STICKER_FILE_PATH_PREFIX = 'clipboard://sticker-';
+
+export function isStandaloneStickerOutboxEntry(entry: { draft: string; files: readonly AttachedFile[] }): boolean {
+  return !entry.draft && entry.files.length === 1 && entry.files[0]!.path.startsWith(BOT_GROUP_STICKER_FILE_PATH_PREFIX);
+}
+
 export interface BotGroupComposerHandle {
   restore: (entry: BotGroupOutboxEntry) => boolean;
   prepareRestore?: () => (() => boolean) | null;
@@ -549,7 +555,7 @@ export async function editBotGroupSend(groupId: string, clientId: string): Promi
   const owner = getDataOwnerGeneration();
   const entry = groups.get(groupId)?.entries.find((candidate) => candidate.input.clientId === clientId);
   const composer = composers.get(groupId);
-  if (!entry || entry.status !== 'failed' || !composer) return false;
+  if (!entry || entry.status !== 'failed' || !composer || isStandaloneStickerOutboxEntry(entry)) return false;
   if (!coordinator()) {
     if (durable() || !composer.restore(entry)) return false;
     remove(groupId, clientId);

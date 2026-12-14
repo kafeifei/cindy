@@ -1,3 +1,4 @@
+import { BOT_GROUP_STICKERS_IPC } from '../hostIpcEntries/botGroupStickers.js';
 import { GROUP_MESSAGE_EDIT_IPC } from '../hostIpcEntries/groupMessageEdit.js';
 import { MAKER_AT_CONTEXT_IPC } from '../hostIpcEntries/makerAtContext.js';
 import { MAKER_BACKGROUND_TASK_CONTROL_IPC } from '../hostIpcEntries/makerBackgroundTaskControl.js';
@@ -26,6 +27,7 @@ import { SESSION_TASK_SUMMARY_IPC } from '../hostIpcEntries/sessionTaskSummary.j
 import { SESSIONS_MOUNT_IPC } from '../hostIpcEntries/sessionsMount.js';
 
 export const families = {
+  'bot-group-stickers': BOT_GROUP_STICKERS_IPC,
   'group-message-edit': GROUP_MESSAGE_EDIT_IPC,
   'maker-at-context': MAKER_AT_CONTEXT_IPC,
   'maker-background-task-control': MAKER_BACKGROUND_TASK_CONTROL_IPC,

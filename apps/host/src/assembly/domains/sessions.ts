@@ -1,3 +1,4 @@
+import { botGroupStickersAssembly } from '../bot-group-stickers.js';
 import { groupMessageEditFamily } from '../group-message-edit.js';
 import { makerAtContextAssembly } from '../maker-at-context.js';
 import { makerBackgroundTaskControlAssembly } from '../maker-background-task-control.js';
@@ -19,6 +20,7 @@ import { sessionTaskSummaryFamily } from '../session-task-summary.js';
 import { sessionsMount } from '../sessions-mount.js';
 
 export const families = [
+  botGroupStickersAssembly,
   groupMessageEditFamily,
   makerAtContextAssembly,
   makerBackgroundTaskControlAssembly,

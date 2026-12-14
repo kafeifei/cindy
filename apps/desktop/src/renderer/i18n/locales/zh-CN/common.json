@@ -14178,6 +14178,22 @@
         "newTopic": "新建话题",
         "closeNewTopic": "收起发帖框"
       },
+      "stickers": {
+        "buttonLabel": "我的表情",
+        "title": "我的表情",
+        "add": "添加",
+        "addFirst": "添加本地图片",
+        "emptyHint": "支持添加本地 PNG、GIF、WebP 图片，点击即可直接发送",
+        "loading": "加载中…",
+        "sendLabel": "发送表情 {{name}}",
+        "removeLabel": "移除表情 {{name}}",
+        "unsupportedType": "仅支持 PNG、GIF 或 WebP 图片",
+        "tooLarge": "表情图片不能超过 {{max}} MB",
+        "limitReached": "最多可保存 {{max}} 个表情，请先移除不需要的",
+        "addFailed": "未能添加表情，请稍后重试",
+        "removeFailed": "未能移除表情，请稍后重试",
+        "loadFailed": "未能加载表情，请稍后重试"
+      },
       "outbox": {
         "sending": "发送中…",
         "failed": "没发出去",
