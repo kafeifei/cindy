@@ -1,5 +1,6 @@
 import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
 import type { AsrEvent, AsrProvider, AudioTrace } from '@cindy/voice-input-core';
+import { mobileDebugLog } from '@/debug/mobileDebugLog';
 
 type NativePcmTranscriptEvent = {
   sessionId: string;
@@ -57,9 +58,16 @@ function getNativeHoldToTalkModule(): NativeHoldToTalkModule | null {
   return cachedNativeModule;
 }
 
+let nextKeyboardWarningAt = 0;
+
 export function showVoiceEditKeyboard(tag: unknown): void {
   if (typeof tag !== 'number' || !Number.isSafeInteger(tag) || tag <= 0) return;
-  void getNativeHoldToTalkModule()?.showComposerKeyboard?.(tag).catch(() => false);
+  void getNativeHoldToTalkModule()?.showComposerKeyboard?.(tag).catch(() => {
+    const now = performance.now();
+    if (now < nextKeyboardWarningAt) return;
+    nextKeyboardWarningAt = now + 60_000;
+    mobileDebugLog('warn', 'keyboard', 'voice edit keyboard request failed', { code: 'NATIVE_KEYBOARD_REJECTED' });
+  });
 }
 
 export function isNativeOnDevicePcmSpeechSupported(): boolean {

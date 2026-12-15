@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Platform } from 'react-native';
+import { setMobileDebugSink } from '@/debug/mobileDebugLog';
+import { showVoiceEditKeyboard } from '@/session/mobileOnDeviceAsrProvider';
 import { ComposerRichInput, type ComposerRichInputHandle, type ComposerRichInputProps } from '@/session/ComposerRichInput';
 import { composerDocumentProjectedText, composerDocumentQuotes, composerDocumentsEqual, composerDocumentHasContent, normalizeComposerDocument, resolveComposerDraftSyncAction, serializeComposerDocument, textComposerDocument, type ComposerDocument } from '@/session/composerDocument';
 import { buildQueuedMessageForEngine, buildQueuedTextMessage, createQueueEditTextState, resolveQueueEditTextSubmission, queuedMessageReplyQuote } from '@/session/inputProjection';
@@ -528,6 +530,31 @@ it.each([true, false])('requests the Android keyboard once when a voice edit car
   send(selection, 27);
   expect(bridge.showComposerKeyboard).toHaveBeenCalledExactlyOnceWith(27);
   expect(ref.current?.getSelection('voice suffix')).toMatchObject({ start: 5, end: 5 });
+});
+
+it('limits native voice edit keyboard failures to a fixed diagnostic and stays silent for an unavailable editor', async () => {
+  vi.useFakeTimers();
+  const diagnostic = vi.fn();
+  setMobileDebugSink(diagnostic);
+  try {
+    bridge.showComposerKeyboard.mockResolvedValueOnce(false);
+    showVoiceEditKeyboard(27);
+    await Promise.resolve();
+    expect(diagnostic).not.toHaveBeenCalled();
+    bridge.showComposerKeyboard.mockRejectedValueOnce(new Error('private transcript')).mockRejectedValueOnce('private text');
+    showVoiceEditKeyboard(27);
+    showVoiceEditKeyboard(28);
+    await Promise.resolve();
+    const warning = ['warn', 'keyboard', ['voice edit keyboard request failed', { code: 'NATIVE_KEYBOARD_REJECTED' }]];
+    expect(diagnostic.mock.calls).toEqual([warning]);
+    vi.advanceTimersByTime(60_000);
+    bridge.showComposerKeyboard.mockRejectedValueOnce('other private text');
+    showVoiceEditKeyboard(29);
+    await Promise.resolve();
+    expect(diagnostic.mock.calls).toEqual([warning, warning]);
+  } finally {
+    setMobileDebugSink(undefined);
+  }
 });
 
 it.each(['blur', 'web-blur', 'replaced', 'passive', 'ios', 'hidden', 'disabled', 'detached'])('does not reopen the Android keyboard for %s', (reason) => {
