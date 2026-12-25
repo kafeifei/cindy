@@ -1285,6 +1285,23 @@ describe('AcpSession turns', () => {
     expect(translator.openToolCount()).toBe(0);
   });
 
+  it.each([
+    { title: 'Read file' },
+    { status: 'in_progress' },
+  ])('tracks a fresh tool started by a partial update %j', fields => {
+    const translator = new AcpUpdateTranslator({ blockIdPrefix: 'partial-tool' });
+    const update = { sessionUpdate: 'tool_call_update', toolCallId: 'fresh' } as const;
+    const started = translator.handleUpdate({ ...update, ...fields, rawInput: { path: 'example.js' } });
+    expect(started).toMatchObject([{ type: 'tool_use', data: { toolUseId: 'fresh' } }]);
+    expect(translator.openToolCount()).toBe(1);
+
+    const completed = translator.handleUpdate({ ...update, status: 'completed', rawOutput: 'ok' });
+    expect(completed).toContainEqual({
+      type: 'tool_result', data: { summary: 'done', toolUseIds: ['fresh'] },
+    });
+    expect(translator.openToolCount()).toBe(0);
+  });
+
   it('keeps ignoring late updates for settled tools after the settled window rolls over', () => {
     const translator = new AcpUpdateTranslator({ blockIdPrefix: 'late-tool-window' });
     for (let index = 0; index < 8; index += 1) {
