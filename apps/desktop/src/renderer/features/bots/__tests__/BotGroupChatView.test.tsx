@@ -5719,27 +5719,58 @@ it('shows the NEW unread divider for server groups from readSequence across stal
   } finally { mocks.cachedGroup = null; focus.mockRestore(); resetBotReadStateForTests(); }
 });
 
-it('keeps cached messages visible while the live read is pending even when the cached detail has an unread window', async () => {
+it('does not acknowledge cached unread messages when the live detail read fails', async () => {
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const manage = vi.fn().mockResolvedValue({ ok: true });
+  window.electronAPI.maker.chatServer.manage = manage;
   mocks.cachedGroup = detail({
     serverBacked: true, historyRevision: 'rev-a', readSequence: '1', hasMoreBefore: true,
     pageOldestSequence: 10, serverUnread: { count: 5, mentioned: false },
-    messages: [msg({ id: 'm10', sequence: 10, content: 'Cached 10' }), msg({ id: 'm11', sequence: 11, content: 'Cached 11' })],
+    messages: [msg({ id: 'm10', sequence: 10, serverSequence: '10', content: 'Cached 10' }), msg({ id: 'm11', sequence: 11, serverSequence: '11', content: 'Cached 11' })],
   });
-  let finish!: (value: unknown) => void;
-  mocks.getBotGroup.mockImplementation((_groupId: string, options?: { beforeSequence?: number }) => options?.beforeSequence !== undefined
+  let fail!: () => void;
+  mocks.getBotGroup.mockImplementation((_groupId: string, options?: { afterSequence?: string }) => options?.afterSequence !== undefined
     ? Promise.resolve({ ok: true, group: detail({
-        serverBacked: true, historyRevision: 'rev-a', readSequence: '1', hasMoreBefore: false,
-        messages: [msg({ id: 'm9', sequence: 9, content: 'Earlier 9' })],
+        serverBacked: true, historyRevision: 'rev-a', readSequence: '1', hasMoreBefore: true, pageOldestSequence: 10, forwardCursor: '2',
+        messages: [msg({ id: 'm2', sequence: 2, serverSequence: '2', content: 'Unread 2' })],
       }) })
-    : new Promise(resolve => { finish = resolve; }));
+    : new Promise((_resolve, reject) => { fail = () => reject(new Error('offline')); }));
   try {
     renderView();
-    expect(await screen.findByText('Cached 11')).toBeTruthy();
-    expect(screen.getByText('Cached 10')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'bots.groupChat.timeline.loadEarlier' }));
-    expect(await screen.findByText('Earlier 9')).toBeTruthy();
-    await act(async () => finish({ ok: true, group: { ...mocks.cachedGroup!, serverUnread: { count: 0, mentioned: false }, readSequence: '11' } }));
-    expect(screen.getByText('Cached 11')).toBeTruthy();
+    await waitFor(() => expect(fail).toBeTypeOf('function'));
+    await act(async () => fail());
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(manage).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-bot-group-message-id="m11"]')).toBeNull();
+  } finally { mocks.cachedGroup = null; focus.mockRestore(); resetBotReadStateForTests(); }
+});
+
+it('prefetches the unread window instead of flashing cached tail messages while the live detail read is pending', async () => {
+  const cached = detail({
+    serverBacked: true, historyRevision: 'rev-a', readSequence: '1', hasMoreBefore: true,
+    pageOldestSequence: 10, serverUnread: { count: 5, mentioned: false },
+    messages: [msg({ id: 'm10', sequence: 10, serverSequence: '10', content: 'Cached 10' }), msg({ id: 'm11', sequence: 11, serverSequence: '11', content: 'Cached 11' })],
+  });
+  mocks.cachedGroup = cached;
+  let finishLive!: (value: unknown) => void;
+  let finishForward!: (value: unknown) => void;
+  mocks.getBotGroup.mockImplementation((_groupId: string, options?: { afterSequence?: string }) => options?.afterSequence !== undefined
+    ? new Promise(resolve => { finishForward = resolve; })
+    : new Promise(resolve => { finishLive = resolve; }));
+  try {
+    renderView();
+    await waitFor(() => expect(finishForward).toBeTypeOf('function'));
+    expect(mocks.getBotGroup.mock.calls.filter(([, options]) => (options as { afterSequence?: string } | undefined)?.afterSequence === '1')).toHaveLength(1);
+    expect(screen.queryByText('Cached 11')).toBeNull();
+    expect(screen.queryByText('Cached 10')).toBeNull();
+    await act(async () => finishForward({ ok: true, group: detail({
+      serverBacked: true, historyRevision: 'rev-a', readSequence: '1', hasMoreBefore: true, pageOldestSequence: 10,
+      forwardCursor: '2', messages: [msg({ id: 'm2', sequence: 2, serverSequence: '2', content: 'Unread 2' })],
+    }) }));
+    await act(async () => finishLive({ ok: true, group: cached }));
+    expect(await screen.findByText('Unread 2')).toBeTruthy();
+    expect(screen.queryByText('Cached 11')).toBeNull();
+    expect(mocks.getBotGroup.mock.calls.filter(([, options]) => (options as { afterSequence?: string } | undefined)?.afterSequence === '1')).toHaveLength(1);
   } finally { mocks.cachedGroup = null; resetBotReadStateForTests(); }
 });
 
