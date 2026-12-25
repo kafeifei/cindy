@@ -1074,11 +1074,16 @@ export class GitlabClient {
           });
     form.append('file', blob, params.filename);
 
-    const res = await this.fetchImpl(url, {
-      method: 'POST',
-      headers: { 'PRIVATE-TOKEN': this.token },
-      body: form,
-    });
+    const res = await fetchWithSafeRedirect(
+      url,
+      {
+        method: 'POST',
+        headers: { 'PRIVATE-TOKEN': this.token },
+        body: form,
+      },
+      undefined,
+      this.fetchImpl,
+    );
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new GitlabApiError(

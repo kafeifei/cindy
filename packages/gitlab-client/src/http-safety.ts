@@ -64,6 +64,13 @@ export async function fetchWithSafeRedirect(
         res.status,
       );
     }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      throw new GitlabApiError(
+        `GitLab refused redirect to unsupported protocol ${target.protocol} ${current.origin} → ${target.origin} ` +
+          '(PRIVATE-TOKEN not replayed)',
+        res.status,
+      );
+    }
     if (target.host !== current.host) {
       throw new GitlabApiError(
         `GitLab refused cross-host redirect ${current.origin} → ${target.origin} ` +
