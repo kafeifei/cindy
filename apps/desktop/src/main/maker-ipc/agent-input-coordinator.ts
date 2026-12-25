@@ -6342,7 +6342,13 @@ export class AgentInputCoordinator {
         : state.recovery;
     const pendingSteers = this.steerRequestLineages.get(sessionId);
     const turnInProgress = this.isDispatchBoundaryBusy(sessionId, state);
-    const tailRecovery = this.toTailRecovery(state, error, turnError, turnInProgress);
+    const retryQueueHead = state.recovery?.kind === 'queue-head'
+      ? this.drainRowAtFront(sessionId, state, state.recovery.clientId)
+      : undefined;
+    const errorRetryText = retryQueueHead
+      ? projectionRetryText([retryQueueHead], state.recovery)
+      : projectionRetryText(state.pendingQueue, state.recovery);
+    const tailRecovery = this.toTailRecovery(state, error, turnError, turnInProgress, errorRetryText);
     return {
       sessionId,
       pendingQueue,
@@ -6400,14 +6406,7 @@ export class AgentInputCoordinator {
             reason: state.networkRecoveryWait!.reason!,
           }
         : null,
-      errorRetryText: (() => {
-        const retryQueueHead = state.recovery?.kind === 'queue-head'
-          ? this.drainRowAtFront(sessionId, state, state.recovery.clientId)
-          : undefined;
-        return retryQueueHead
-          ? projectionRetryText([retryQueueHead], state.recovery)
-          : projectionRetryText(state.pendingQueue, state.recovery);
-      })(),
+      errorRetryText,
       credentialSwitchWait: state.credentialSwitchWait
         ? {
             clientId: state.credentialSwitchWait.clientId,
@@ -6427,6 +6426,7 @@ export class AgentInputCoordinator {
     error: string | null,
     turnError: string | null,
     turnInProgress: boolean,
+    errorRetryText: string | null,
   ): AgentInputTailRecovery | undefined {
     if (!error) {
       this.tailRecoveryIds.delete(state);
@@ -6442,7 +6442,7 @@ export class AgentInputCoordinator {
     if (id !== known?.id) this.tailRecoveryIds.set(state, { epoch, queueHead, detached, error, id });
     if (!turnError) return { id, action: 'dismiss' };
     const requiresChange = state.errorReason !== ACP_ACTION_REQUIRED_REASON && requiresTailRecoveryChange(turnError);
-    if (recovery && projectionRetryText(state.pendingQueue, recovery) !== null) {
+    if (recovery && errorRetryText !== null) {
       return requiresChange
         ? { id, action: 'dismiss' }
         : { id, action: 'retry', targetClientId: recovery.kind === 'active-turn' ? recovery.item.clientId : recovery.clientId };
@@ -7151,6 +7151,30 @@ export class AgentInputCoordinator {
     unsubscribe?.();
   }
 
+  private clearDisplacedWakeQueueHeadRecovery(sessionId: string, state: SessionInputState): boolean {
+    const recovery = state.recovery;
+    if (
+      recovery?.kind !== 'queue-head' ||
+      !this.undispatchedQueueHeadRecoveries.has(recovery) ||
+      this.drainRowAtFront(sessionId, state, recovery.clientId)
+    ) {
+      return false;
+    }
+    const nextHead = this.drainQueueHead(sessionId, state);
+    if (!nextHead || nextHead.clientId === recovery.clientId) return false;
+    this.cancelRemoteStartupLease(state, { clearProjection: true });
+    state.autoResumePending = null;
+    state.autoResumeAttemptToken = null;
+    state.usageLimitWait = null;
+    state.networkRecoveryWait = null;
+    state.error = null;
+    clearErrorProjectionSignals(state);
+    state.stickyError = null;
+    state.recovery = null;
+    this.supersedePendingAutoResumeRecoveries(sessionId);
+    return true;
+  }
+
   private watchRemoteAutoBridgeWake(sessionId: string, state: SessionInputState): void {
     const wake = this.deps.remoteAutoBridgeWake;
     if (!wake || this.remoteAutoBridgeWaits.has(sessionId)
@@ -7161,7 +7185,8 @@ export class AgentInputCoordinator {
       const latest = this.states.get(sessionId);
       if (latest) {
         const displaced = this.reconcileDisplacedQueueHeadWaits(sessionId, latest);
-        if (displaced.queueHeadWait || displaced.remoteStartupLease || displaced.credentialSwitchWait) {
+        const displacedRecovery = this.clearDisplacedWakeQueueHeadRecovery(sessionId, latest);
+        if (displaced.queueHeadWait || displaced.remoteStartupLease || displaced.credentialSwitchWait || displacedRecovery) {
           this.emit(sessionId);
         }
       }
@@ -7925,6 +7950,19 @@ export class AgentInputCoordinator {
         latest.activeTurn = null;
         this.restoreBatchRows(latest, [head], active.queueOrderAtPickup);
         this.clearCredentialSwitchWait(latest);
+        const stopRequested = latest.queueAbortPending || active.stoppedByUser === true;
+        const displacedHead = !deliveryUncertain && !stopRequested
+          ? this.drainQueueHead(sessionId, latest)
+          : undefined;
+        if (displacedHead && displacedHead !== head) {
+          latest.error = null;
+          clearErrorProjectionSignals(latest);
+          latest.stickyError = null;
+          latest.recovery = null;
+          this.emit(sessionId);
+          this.scheduleDrain(sessionId, 'queue-head-displaced');
+          return;
+        }
         latest.error = errorMessage(err);
         clearErrorProjectionSignals(latest);
         latest.stickyError = null;
@@ -7958,7 +7996,6 @@ export class AgentInputCoordinator {
           reason,
           error: latest.error,
         });
-        const stopRequested = latest.queueAbortPending || active.stoppedByUser === true;
         if (err instanceof ProviderGroupUsageLimitError) {
           const usageSignals = {
             usageLimit: true,
@@ -8273,6 +8310,20 @@ export class AgentInputCoordinator {
         this.restoreBatchRows(latest, [item], active.queueOrderAtPickup);
       }
       this.clearCredentialSwitchWait(latest);
+      const stopRequested = latest.queueAbortPending || active.stoppedByUser === true;
+      const displacedHead = !stopRequested ? this.drainQueueHead(sessionId, latest) : undefined;
+      if (displacedHead && displacedHead !== item) {
+        if (latest.remoteStartupLease?.clientId === item.clientId) {
+          this.cancelRemoteStartupLease(latest, { clearProjection: true });
+        }
+        latest.error = null;
+        clearErrorProjectionSignals(latest);
+        latest.stickyError = null;
+        latest.recovery = null;
+        this.emit(sessionId);
+        this.scheduleDrain(sessionId, 'queue-head-displaced');
+        return;
+      }
       latest.error = message;
       clearErrorProjectionSignals(latest);
       if (startupActionRequired) setErrorProjectionSignals(latest, startupActionRequired);
@@ -8287,7 +8338,6 @@ export class AgentInputCoordinator {
           : {}),
       };
       this.undispatchedQueueHeadRecoveries.add(latest.recovery);
-      const stopRequested = latest.queueAbortPending || active.stoppedByUser === true;
       const retryGeneration = result.kind === 'host-send' ? result[LOCAL_ACP_STARTUP_RETRY_GENERATION] : undefined;
       if (retryGeneration !== undefined && sessionRuntimeGenerationMatches(sessionId, retryGeneration)
         && routeUnchanged && !stopRequested && !latest.queuePaused && !latest.autoResumePending
