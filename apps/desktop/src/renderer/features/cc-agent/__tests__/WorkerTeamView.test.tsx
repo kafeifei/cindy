@@ -3702,9 +3702,40 @@ it('keeps the saved Lead provider and route badges after a new-task team draft i
     },
   };
   const restored = readNewTaskTeamDraft(saved);
-  expect(restored?.canvas?.lead).toBeDefined();
+  expect(restored?.canvas?.lead).toMatchObject({
+    providerId: 'anthropic', modelId: 'claude-sonnet-4-6',
+    agentDeviceId: 'share:studio', modelGroup: 'src:merged-anthropic',
+  });
   render(<Planner onSubmit={vi.fn()} limits={limitsWithRoom} leadSource={restored!.canvas!.lead} />);
   fireEvent.click(screen.getByRole('button', { name: 'Open planner' }));
   const leadMark = within(document.querySelector<HTMLElement>('.worker-team-lead')!).getByRole('img', { name: 'Claude Code' });
   expect(leadMark.querySelector('[data-route-source-mark] [data-model-icon="anthropic"]')).toBeTruthy();
+});
+
+it('keeps the saved Lead remote badge after a new-task team draft is restored', () => {
+  const saved = {
+    version: 1,
+    draft: { members: [{ id: 'developer', values: createWorkerDraft(false) }], pinnedDevices: [], customRoles: [] },
+    members: [{ id: 'developer', form: {
+      role: 'developer', agent: 'codex', model: 'gpt-5.5', providerId: 'openai', initialTask: '',
+    } }],
+    canvas: {
+      lead: {
+        name: 'Lead', agent: 'codex', providerId: 'openai', modelId: 'gpt-5.5',
+        agentDeviceId: 'share:studio', modelLabel: 'GPT-5.5',
+        computer: { name: 'This Mac', platform: 'darwin', isCurrent: true },
+      },
+      devices: [],
+      members: { developer: { name: 'Developer', followsCompanionModel: false } },
+    },
+  };
+  const restored = readNewTaskTeamDraft(saved);
+  expect(restored?.canvas?.lead).toMatchObject({
+    providerId: 'openai', modelId: 'gpt-5.5', agentDeviceId: 'share:studio',
+  });
+  render(<Planner onSubmit={vi.fn()} limits={limitsWithRoom} leadSource={restored!.canvas!.lead} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Open planner' }));
+  const leadMark = within(document.querySelector<HTMLElement>('.worker-team-lead')!).getByRole('img', { name: 'Codex' });
+  expect(leadMark.querySelector('[data-remote-source-mark] [data-model-icon="openai"]')).toBeTruthy();
+  expect(leadMark.querySelector('[data-route-source-mark]')).toBeNull();
 });
