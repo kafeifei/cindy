@@ -384,6 +384,7 @@ export function createContributionOwnerCore(ports: {
           let cancelled = false;
           let dispatchSettled = false;
           let stop = () => {};
+          let settleClaim: (() => unknown) = () => {};
           try {
             await runtime.prepared.assertPreparedContent(entry);
             assertActive();
@@ -407,6 +408,16 @@ export function createContributionOwnerCore(ports: {
               prepareDispatched: Boolean(reconcile),
               commitDispatched: Boolean(reconcile),
             };
+            settleClaim = () => {
+              const view = api.contributionTransferStatus(id);
+              if (view.stage === 'complete') active.delete(id);
+              if (claims.get(draft.ghostId) === claim && view.stage === 'complete' &&
+                  ((view.operation && terminal(view.operation.status)) ||
+                    (!view.operation && claim.admitted && !claim.prepareDispatched))) {
+                claims.delete(draft.ghostId);
+              }
+              return view;
+            };
             stop = () => {
               if (cancelled) return;
               cancelled = true;
@@ -415,16 +426,7 @@ export function createContributionOwnerCore(ports: {
             origin.contribution(id, {
               current,
               dispatched: () => dispatchSettled,
-              status() {
-                const view = api.contributionTransferStatus(id);
-                if (view.stage === 'complete') active.delete(id);
-                if (claims.get(draft.ghostId) === claim && view.stage === 'complete' &&
-                    ((view.operation && terminal(view.operation.status)) ||
-                      (!view.operation && claim.admitted && !claim.prepareDispatched))) {
-                  claims.delete(draft.ghostId);
-                }
-                return view;
-              },
+              status: settleClaim,
               cancel() {
                 if (cancelled) unavailable();
                 let completed = false;
@@ -477,6 +479,14 @@ export function createContributionOwnerCore(ports: {
               onPreAdmissionReject() { preAdmissionRejected = true; },
               onPrepareDispatch() { claim.prepareDispatched = true; },
               onCommitDispatch() { claim.commitDispatched = true; },
+              onSettled() {
+                if (claims.get(draft.ghostId) !== claim) return;
+                try {
+                  settleClaim();
+                } catch (error) {
+                  if (isIpcError(error) && (error.code === 'OWNER_CHANGED' || error.code === 'NOT_FOUND')) return;
+                }
+              },
             });
             if (started.localId !== id) unavailable();
           } catch (error) {

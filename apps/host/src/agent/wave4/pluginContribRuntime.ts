@@ -180,7 +180,7 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
   const reviewFlights = new Map<string, { request: HeldRequest; task: Promise<PluginReviewUpdate[]> }>();
   const pending = new Set<Promise<unknown>>();
   const activeSubmissions = new Map<string, PromiseWithResolvers<void>>();
-  const submissionControllers = new Map<string, { controller: AbortController; owner: string }>();
+  const submissionControllers = new Map<string, { controller: AbortController; owner: string; onSettled?: () => void }>();
   const pendingReleases = new Set<Promise<void>>();
   let closed = false;
   const withSubmissionSignal = (signal?: AbortSignal | null) => {
@@ -248,16 +248,26 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
     tempDir: ports.tempDir,
   });
 
+  function notifySettled(id: string): void {
+    const active = submissionControllers.get(id);
+    if (!active?.onSettled) return;
+    const cb = active.onSettled;
+    active.onSettled = undefined;
+    cb();
+  }
+
   function settleSubmission(id: string): void {
     const waiter = activeSubmissions.get(id);
     if (waiter) {
       activeSubmissions.delete(id);
       waiter.resolve();
     }
+    notifySettled(id);
     submissionControllers.delete(id);
   }
 
   function releasePreparedContribution(id: string): Promise<void> {
+    notifySettled(id);
     const work = prepared.releasePreparedContribution(id);
     const settled = work.then(() => undefined, () => undefined).finally(() => {
       pendingReleases.delete(settled);
@@ -607,7 +617,7 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
     preparedId: string,
     assertCaller?: () => Promise<void>,
     scope?: ContributionRuntimeScope,
-    hooks?: { onAdmitted?: () => void; onPreAdmissionReject?: () => void; onPrepareDispatch?: () => void; onCommitDispatch?: () => void },
+    hooks?: { onAdmitted?: () => void; onPreAdmissionReject?: () => void; onPrepareDispatch?: () => void; onCommitDispatch?: () => void; onSettled?: () => void },
   ) {
     if (closed) throwIpcError('PRECONDITION_FAILED', 'Contribution runtime disposed');
     if (activeSubmissions.has(preparedId)) {
@@ -617,7 +627,7 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
     const waiter = Promise.withResolvers<void>();
     const controller = new AbortController();
     activeSubmissions.set(preparedId, waiter);
-    submissionControllers.set(preparedId, { controller, owner });
+    submissionControllers.set(preparedId, { controller, owner, onSettled: hooks?.onSettled });
     const guardedCaller = async () => {
       prepared.assertContributionOwner(owner);
       if (controller.signal.aborted) throwIpcError('MUTATION_CANCELLED', 'Submission stopped');

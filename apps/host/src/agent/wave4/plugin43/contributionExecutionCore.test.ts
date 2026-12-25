@@ -1106,3 +1106,36 @@ test('a submission stopped during upload, before commit, frees the plugin for th
   assert.equal(f.backend.uploads.length, 1);
   assert.equal(f.commits(), 1);
 });
+
+test('completed submission whose status was never polled past the 30-minute retention window does not lock out later submits', async t => {
+  const evictionCallbacks: Array<() => void> = [];
+  const evictionScheduled = Promise.withResolvers<void>();
+  const origSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    if (ms === 30 * 60_000 && typeof fn === 'function') {
+      evictionCallbacks.push(() => fn(...args));
+      evictionScheduled.resolve();
+      return { unref() { return this; }, ref() { return this; }, [Symbol.toPrimitive]() { return 0; } } as unknown as NodeJS.Timeout;
+    }
+    return origSetTimeout(fn, ms, ...args);
+  }) as typeof globalThis.setTimeout);
+
+  const f = await createHarness(t);
+  const a = await f.openWindow();
+  const id1 = (await a.exec('plugin-contributions:prepare', { instanceId: f.instanceId })).body.result.preparedId as string;
+  assert.equal((await a.exec('plugin-contributions:submit', id1)).status, 200);
+
+  await evictionScheduled.promise;
+  await f.waitTempEmpty();
+  assert.ok(evictionCallbacks.length >= 1, 'Expected completed submission to schedule 30-minute retention eviction');
+
+  for (const run of evictionCallbacks.splice(0)) run();
+
+  const b = await f.openWindow();
+  const id2 = (await b.exec('plugin-contributions:prepare', { instanceId: f.instanceId })).body.result.preparedId as string;
+  const retry = await b.exec('plugin-contributions:submit', id2);
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal((await f.waitComplete(b, id2)).operation?.status, 'succeeded');
+  assert.equal(f.prepares(), 2);
+  assert.equal(f.commits(), 2);
+});
