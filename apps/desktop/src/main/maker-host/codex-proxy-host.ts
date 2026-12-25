@@ -66,6 +66,7 @@ import {
   createResponsesItemIdLengthRecoveryRule,
   createInstructionsInjectionTransform,
   createInstructionsRegistry,
+  inputHasDeveloperInstructions,
   createXaiModelInputRecoveryRule,
   createXaiModelInputSanitizeTransform,
   countInlineRequestImages,
@@ -1950,14 +1951,14 @@ function prepareLocalBridgeBody(opts: PrepareLocalBridgeBodyOptions): unknown {
       : typeof existing === 'string'
         ? existing
         : '';
-    body = {
-      ...body,
-      instructions: existingText.includes(opts.instructions)
-        ? existing
-        : Array.isArray(existing)
+    if (!existingText.includes(opts.instructions) && !inputHasDeveloperInstructions(body, opts.instructions)) {
+      body = {
+        ...body,
+        instructions: Array.isArray(existing)
           ? [...existing, { type: 'input_text', text: `\n\n${opts.instructions}` }]
           : [existingText, opts.instructions].filter(Boolean).join('\n\n'),
-    };
+      };
+    }
   }
   const historySafe = rewriteCrossProviderHistoryItems(body);
   if (historySafe) {

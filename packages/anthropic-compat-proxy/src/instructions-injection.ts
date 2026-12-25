@@ -53,7 +53,7 @@ function isDeveloperTextPart(part: unknown): part is { text: string } {
     || part.type === 'output_text';
 }
 
-function inputHasDeveloperInstructions(body: unknown, productInstructions: string): boolean {
+export function inputHasDeveloperInstructions(body: unknown, productInstructions: string): boolean {
   if (!productInstructions || !isPlainObject(body) || !Array.isArray(body.input)) return false;
   for (const item of body.input) {
     if (!isPlainObject(item) || item.role !== 'developer') continue;
