@@ -547,6 +547,18 @@ for (const release of [null, { version: '0.1.200', commit: '' }, { version: '', 
   });
 }
 
+test('Host SSH add creates the SSH directory for a first host on a fresh account', async t => {
+  const f = await sshFixture(t);
+  Object.assign(f.ports.directory, { captureLaunchFence: createReleasedSshLaunchFence(() => packagedRelease) });
+  await fsp.rm(f.sshDir, { recursive: true, force: true });
+  const added = await invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', {
+    id: 'fresh', displayName: 'Fresh', hostname: 'fresh.invalid', user: 'someuser',
+  }) as { host: unknown };
+  assert.ok(added.host);
+  assert.match(await fsp.readFile(f.userConfig, 'utf8'), /Include/);
+  assert.match(await fsp.readFile(f.managed, 'utf8'), /Host fresh/);
+});
+
 test('SSH host write contracts accept the settings page payloads and reply with the list host shape', () => {
   const entry = (channel: string) => findHostIpcEntry(channel)!;
   const [add, update, remove, list] = ['maker:remote-ssh:add', 'maker:remote-ssh:update', 'maker:remote-ssh:remove',

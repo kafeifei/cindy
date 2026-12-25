@@ -1,4 +1,5 @@
-import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import {
   addManagedHostWithInclude,
   updateManagedHostFields,
@@ -114,6 +115,13 @@ export function createSshSettingsMutator(ports: SshSettingsPorts, guards: { chec
     const input = change === 'remove' ? null : normalizeAddInput(raw, { allowIdentityFileUnchanged: change === 'update' });
     const original = pool.get(id);
     const target = captureSshConfigAdmission(guards.check, () => pool.get(id));
+    if (change === 'add') {
+      try {
+        mkdirSync(path.dirname(files.userConfig), { recursive: true, mode: 0o700 });
+      } catch {
+        throwIpcError('SSH_CONFIG_IO_FAILED', 'The SSH directory is unavailable');
+      }
+    }
     const location = await checkSshDirectoryLocation(directory);
     target();
     location.assertDeliveryCurrent();
