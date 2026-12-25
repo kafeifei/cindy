@@ -9,7 +9,7 @@ import { bindModelSourceSnapshot } from '../../../../desktop/src/main/maker-host
 import { getProviderRouteCredentialRevision, isProviderRouteMutationInProgress } from '../../../../desktop/src/main/maker-host/provider-route.js';
 import { createProviderDiagnostics } from '../../../../desktop/src/main/maker-host/providerDiagnosticsCore.js';
 import { createProviderModelFetch, type ProviderModelsFetchSpec } from '../../../../desktop/src/main/maker-host/providerModelFetchCore.js';
-import type { ProviderConnectionTestRequest } from '../../../../desktop/src/shared/providerConnectionTest.js';
+import { mergeStoredProbeHeaders, type ProviderConnectionTestRequest } from '../../../../desktop/src/shared/providerConnectionTest.js';
 import { getCurrentDbClientSnapshot } from '../../../../desktop/src/main/localDb/client/current.js';
 import { getUserDataDir } from '../../../../desktop/src/main/userDataPath.js';
 import { throwIpcError } from '../../../../desktop/src/main/utils/ipcValidate.js';
@@ -181,7 +181,11 @@ export function createProviderFetchSources(ports: Ports) {
         if (previous?.id === input.requestId) previous.controller.abort();
         return { ok: false, latencyMs: 0, decision: 'cancelled' as const };
       }
-      const request = begin(caller, 'connection', input.requestId, input.kind === 'saved' ? input.providerId : undefined);
+      if (input.kind === 'adhoc' && input.savedProviderId !== undefined
+        && (typeof input.savedProviderId !== 'string' || !/^[a-z0-9_-]+$/.test(input.savedProviderId)))
+        throwIpcError('INVALID_PARAMS', 'Invalid saved provider id');
+      const savedId = input.kind === 'saved' ? input.providerId : input.savedProviderId;
+      const request = begin(caller, 'connection', input.requestId, savedId);
       try {
         const diagnostics = createProviderDiagnostics({
           outboundFetch: request.outbound, keyReader: (id, agent) => { request.admit(); return ports.readKey(id, agent); },
@@ -191,7 +195,21 @@ export function createProviderFetchSources(ports: Ports) {
           },
           assertProbeApi: supportedApi,
         });
-        const result = await diagnostics.testProviderConnection(input, request.outbound, request.signal);
+        let probeInput = input;
+        if (input.kind === 'adhoc' && input.savedProviderId) {
+          let storedHeaders: Record<string, string> | null = null;
+          try {
+            const snapshot = ports.readHeaders(input.savedProviderId, input.spec.agent);
+            storedHeaders = snapshot && typeof snapshot === 'object' ? snapshot : null;
+          } catch {
+            storedHeaders = null;
+          }
+          if (storedHeaders && Object.keys(storedHeaders).length > 0) {
+            const headers = mergeStoredProbeHeaders(storedHeaders, input.spec.headers);
+            probeInput = { ...input, spec: { ...input.spec, ...(headers ? { headers } : {}) } };
+          }
+        }
+        const result = await diagnostics.testProviderConnection(probeInput, request.outbound, request.signal);
         request.reply();
         return result;
       } finally { request.finish(); }

@@ -27,6 +27,7 @@ const connection: HostIpcSchema = { type: 'oneOf', variants: [
   { type: 'object', properties: {
     kind: { type: 'string', enum: ['adhoc'] }, requestId: { ...request, optional: true },
     strategy: { type: 'string', optional: true, enum: ['auto'] },
+    savedProviderId: { ...id, optional: true },
     spec: { type: 'object', properties: { ...endpoint, modelId: { ...id, maxLength: 1024 },
       api: { ...id, optional: true }, catalogPresetId: { ...id, optional: true },
       requestPath: { type: 'string', optional: true } } },

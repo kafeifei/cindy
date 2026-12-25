@@ -189,6 +189,9 @@ export const wave4ModelProvidersFamily = {
       if (input.kind === 'adhoc') {
         const { spec } = input;
         checkEndpoint(spec);
+        if (input.savedProviderId !== undefined
+            && (typeof input.savedProviderId !== 'string' || !/^[a-z0-9_-]+$/.test(input.savedProviderId)))
+          invalid();
         if ((spec.api !== undefined && !PI_MODEL_APIS.includes(spec.api)) ||
             (spec.requestPath !== undefined && !isProviderRequestPath(spec.requestPath))) invalid();
         if (input.strategy && (!input.requestId || spec.agent !== 'pi' || spec.catalogPresetId || spec.api ||

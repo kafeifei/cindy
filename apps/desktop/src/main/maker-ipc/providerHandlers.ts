@@ -84,6 +84,7 @@ import type {
   ProviderTestInput,
   ProviderTestResult,
 } from '../maker-host/provider-diagnostics.js';
+import { mergeStoredProbeHeaders } from '../../shared/providerConnectionTest.js';
 import {
   beginProviderImportConfirm,
   assertProviderImportModels,
@@ -305,6 +306,10 @@ function parseTestInput(input: unknown): ProviderTestInput | null {
   if (i.kind === 'adhoc') {
     const s = i.spec;
     if (!s || typeof s !== 'object') return null;
+    if (i.savedProviderId !== undefined) {
+      if (typeof i.savedProviderId !== 'string' || !/^[a-z0-9_-]+$/.test(i.savedProviderId))
+        return null;
+    }
     const spec = s as Record<string, unknown>;
     if (typeof spec.agent !== 'string' || !VALID_AGENTS.includes(spec.agent)) return null;
     if (typeof spec.authMethod !== 'string' || !VALID_ADHOC_AUTH_METHODS.includes(spec.authMethod))
@@ -341,6 +346,7 @@ function parseTestInput(input: unknown): ProviderTestInput | null {
     if (i.strategy === 'auto' && (spec.agent !== 'pi' || spec.catalogPresetId || spec.api || spec.requestPath || spec.authMethod === 'oauth')) return null;
     return {
       kind: 'adhoc', ...options,
+      ...(typeof i.savedProviderId === 'string' ? { savedProviderId: i.savedProviderId } : {}),
       spec: {
         agent: spec.agent as AgentKind,
         baseUrl: spec.baseUrl,
@@ -1761,6 +1767,23 @@ export function registerProviderHandlers(
     const parsed = parseTestInput(input);
     if (!parsed) throwIpcError('INVALID_PARAMS', 'invalid test-connection input');
     if (parsed.kind === 'saved') assertProviderConfigStable(parsed.providerId);
+    if (parsed.kind === 'adhoc' && parsed.savedProviderId) {
+      assertProviderConfigStable(parsed.savedProviderId);
+      let storedHeaders: Record<string, string> | null = null;
+      try {
+        const snapshot = deps.readCustomProviderHeadersForMutation(
+          parsed.savedProviderId,
+          parsed.spec.agent,
+        );
+        storedHeaders = typeof snapshot === 'symbol' ? null : snapshot;
+      } catch {
+        storedHeaders = null;
+      }
+      if (storedHeaders && typeof storedHeaders === 'object' && Object.keys(storedHeaders).length > 0) {
+        const merged = mergeStoredProbeHeaders(storedHeaders, parsed.spec.headers);
+        if (merged) parsed.spec.headers = merged;
+      }
+    }
     if (!parsed.requestId) {
       const owner = captureProviderOwnerSession();
       try {
