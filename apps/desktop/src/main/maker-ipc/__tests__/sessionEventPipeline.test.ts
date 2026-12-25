@@ -44,7 +44,7 @@ import { createContextOverflowRollover } from '../contextOverflowRollover.js';
 import { setMainLocale } from '../../i18n.desktop.js';
 import { installSessionTurnObserver } from '../sessionTurnObserver.js';
 import { onChannelTurn } from '../channelTurnSignal.js';
-import { createSessionBindingLifecycle } from '../sessionBindingLifecycle.js';
+import { createSessionBindingLifecycle, runSessionCloseCleanup } from '../sessionBindingLifecycle.js';
 import { SessionListActivityTracker, SessionTurnActivityTracker } from '../sessionTurnActivityTracker.js';
 import { ProductTurnWallClockTracker, ProductTurnUsageTargetTracker } from '../turnWallClock.js';
 import { ClaudeOutputLagTimingGuard } from '../../usage/modelUsageDelta.js';
@@ -5840,6 +5840,128 @@ it.each([
     }
   },
 );
+
+it('continues a local ACP Lead after a quota reset when the errored runtime self-closes', async () => {
+  vi.useFakeTimers();
+  const pushed: Array<AgentEvent | null> = [];
+  const wakeup: { current: (() => void) | null } = { current: null };
+  let running = false;
+  const handle = {
+    id: 'provider', agentKind: 'acp', model: 'fixture',
+    send: vi.fn(async () => { running = true; }),
+    close: vi.fn(async () => { pushed.push(null); wakeup.current?.(); }),
+    isTurnRunning: () => running,
+    setInteractionResolver: vi.fn(),
+    async *events() {
+      for (;;) {
+        while (pushed.length === 0) await new Promise<void>((resolve) => { wakeup.current = resolve; });
+        const next = pushed.shift()!;
+        if (next === null) return;
+        if (next.type === 'done'
+          || (next.type === 'error' && (next.data as { isTerminal?: boolean } | null)?.isTerminal === true)) running = false;
+        yield next;
+      }
+    },
+  } as unknown as AgentSessionHandle;
+  const h = harness(handle, 'acp');
+  h.deps.redactEventForRenderer.mockImplementation(value => value);
+  const id = h.session.id;
+  const resetAt = Date.now() + 120_000;
+  const resumeAt = resetAt + 75_000;
+  const generation = 1;
+  let liveSession: Session | null = h.session;
+  const send = vi.fn<ConstructorParameters<typeof AgentInputCoordinator>[0]['sendToAgent']>(
+    async (_id, _message, _createOpts, opts) => {
+      opts.onVendorTurnReserved?.(generation);
+      await opts.persistUserMessage?.onPersisted?.();
+      return { kind: 'session-dispatch', source: 'acp', dispatched: true };
+    },
+  );
+  const coordinator: AgentInputCoordinator = new AgentInputCoordinator({
+    closeSessionForRebuild: async () => {},
+    sendToAgent: send, steerToAgent: vi.fn(), abortSession: vi.fn(async () => {}), createUserMessage: vi.fn(), touchUserSend: vi.fn(async () => {}),
+    emitProjection: vi.fn(), isTurnRunning: () => h.session.isTurnRunning(), hasPendingInteraction: () => false,
+    getAgentKind: () => null, getSdkSessionId: async () => 'native',
+    getTurnSessionIdentity: () => liveSession,
+    getTurnGeneration: () => liveSession?.getTurnGeneration() ?? null,
+    hasAssistantProgressAfter: async () => false,
+    onUsageLimitedTurnError: (sid, signals, _item, token) => {
+      const liveAcpResetAt = coordinator.isDirectAcpLeadUsageLimitRecovery(sid, token) ? signals.usageResetAt : undefined;
+      void usage.onTurnError(sid, signals, token, liveAcpResetAt !== undefined ? { liveAcpResetAt } : undefined);
+    },
+  });
+  const usage = new UsageLimitAutoResume({
+    now: Date.now, random: () => 0.5, setTimer: setTimeout, clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    canSwitchAccount: async () => false, saveWait: async () => true,
+    isEligible: async () => true, resolveResetAt: async (_id, signals) => signals.usageResetAt ?? null,
+    arm: (sid, token, at) => coordinator.armUsageLimitWait(sid, token, at),
+    isCurrent: (sid, token) => coordinator.isUsageLimitWaitCurrent(sid, token),
+    cancel: (sid, token) => { coordinator.cancelUsageLimitWait(sid, token); },
+    continueSession: (sid, token, info) => coordinator.continueAfterUsageLimitReset(sid, token, info),
+    log: () => {},
+  });
+  const deps = { ...h.dependencies, redactEventForRenderer: (value: AgentEvent) => value, agentInputCoordinatorHolder: coordinator };
+  const wire = h.session.onEvent(value => handleSessionEvent(deps, h.session, value));
+  const input: AgentInputQueuedMessage = {
+    clientId: 'report', text: 'review requires changes', persistedContent: 'review requires changes',
+    origin: { kind: 'orca', senderLabel: 'Reviewer', displayText: 'review requires changes' },
+    autoReviewUserText: { kind: 'delegated-continuation' },
+    model: 'fixture', effort: '', workingDir: '/unused', permissionMode: 'auto',
+    createOpts: { agentKind: 'claude-code', model: 'fixture', workingDir: '/unused', orcaRole: 'lead' },
+    chatMessage: { clientId: 'report', role: 'user', content: 'review requires changes', createdAt: new Date().toISOString() },
+  };
+  let closedCleanupPreserved = false;
+  let cleaned = false;
+  const offStatus = h.session.onStatusChange((status) => {
+    if (status !== 'closed' || cleaned) return;
+    cleaned = true;
+    const runtimeSelfClose = h.session.wasClosedByRuntime();
+    const preserveAutoResumeIntent = runtimeSelfClose && coordinator.hasUsageLimitRecovery(id);
+    closedCleanupPreserved = preserveAutoResumeIntent;
+    runSessionCloseCleanup(preserveAutoResumeIntent, {
+      cleanupInteractions: () => {},
+      preserveAutoResume: () => {},
+      resetAutoResume: () => { usage.noteSessionClosed(id); },
+      shouldPreserveInputBoundary: () => false,
+      closeInputCoordinator: (options) => coordinator.onSessionClosed(id, { ...options, wakeQueuedInput: runtimeSelfClose }),
+      cleanupRuntimeState: () => { liveSession = null; },
+    });
+  });
+  try {
+    const directSend = h.session.send('review requires changes', {
+      onAccepted: () => {
+        coordinator.rememberDirectLeadReport(h.session, h.session.getTurnGeneration(), input, coordinator.getInputAbortSignal(id));
+      },
+    });
+    expect(await directSend).toEqual({ accepted: true });
+    const identity = { sessionInstanceId: h.session.instanceId, sessionTurnGeneration: generation };
+    pushed.push(
+      event('tool_use', { toolUseId: 'tool', toolName: 'Edit', input: {} }, identity),
+      event('tool_result_full', { toolUseId: 'tool', fullText: 'ok', isError: false }, identity),
+      event('tool_result', { summary: 'done', toolUseIds: ['tool'] }, identity),
+      event('error', { message: 'ACP quota reached', reason: 'acp-usage-limit', usageResetAt: resetAt, isTerminal: true }, identity),
+    );
+    wakeup.current?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(coordinator.getProjection(id).usageLimitWait).toEqual({ resumeAt });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(cleaned).toBe(true);
+    expect(h.session.wasClosedByRuntime()).toBe(true);
+    expect(closedCleanupPreserved).toBe(true);
+    await vi.advanceTimersByTimeAsync(resumeAt - Date.now() + 300_000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![1]).toEqual({ type: 'user', content: CONTINUE_AFTER_ERROR_PROMPT });
+    expect(send.mock.calls[0]![2].agentKind).toBe('acp');
+    expect(coordinator.getProjection(id)).toMatchObject({ usageLimitWait: null, error: null });
+  } finally {
+    offStatus();
+    wire();
+    usage.dispose();
+    coordinator.onSessionClosed(id);
+    await h.dispose();
+    vi.useRealTimers();
+  }
+});
 
 it('publishes a direct report terminal while the provider send is unresolved', async () => {
   const events = createAsyncQueue<AgentEvent>();
