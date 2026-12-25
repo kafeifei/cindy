@@ -793,6 +793,33 @@ it.each(['pending', 'slow', 'idle'] as const)('keeps an unsent prompt separate f
   expect(screen.queryByPlaceholderText('Details')).toBeNull();
 });
 
+it('keeps an unsent prompt while an enabled plugin has another action pending', async () => {
+  const { host, info, callId, pending, dispatcher, dispatchCardAction, sendToGhost, button, error } = renderSharedCard(false, true);
+  const draft = '  details to keep  ';
+  const input = () => screen.getByPlaceholderText<HTMLTextAreaElement>('Details');
+  const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: 'chat.mivoAction.promptSend' });
+  fireEvent.click(button('other'));
+  fireEvent.change(input(), { target: { value: draft } });
+  host.publish = true;
+  await act(async () => { expect(await dispatcher.dispatch(callId, 'save')).toEqual({ ok: true }); });
+  expect(pending.view(callId)).toMatchObject({ clickId: 'sharedclick1', phase: 'pending' });
+  await act(async () => { fireEvent.click(submit()); });
+  expect(error).not.toHaveBeenCalled();
+  expect(dispatchCardAction).toHaveBeenCalledTimes(1);
+  expect(sendToGhost).toHaveBeenCalledTimes(1);
+  expect(input().value).toBe(draft);
+  expect(submit().disabled).toBe(true);
+  expect(button('save').textContent).toBe('Saving…');
+  expect(button('other').textContent).toBe('Start');
+  act(() => { pending.acknowledge(info.ghostId, { clickId: 'sharedclick1', status: 'done' }); });
+  expect(submit().disabled).toBe(false);
+  await act(async () => { fireEvent.click(submit()); });
+  expect(dispatchCardAction).toHaveBeenCalledTimes(2);
+  expect(sendToGhost).toHaveBeenCalledTimes(2);
+  expect(sendToGhost).toHaveBeenLastCalledWith(info.ghostId, expect.objectContaining({ actionId: 'other', prompt: draft.trim() }));
+  expect(screen.queryByPlaceholderText('Details')).toBeNull();
+});
+
 it.each(['pending', 'slow'] as const)('clears a stopped plugin’s %s action while the other window keeps its unsent prompt input', async phase => {
   const { host, info, callId, pending, dispatcher, dispatchCardAction, sendToGhost, button, error } = renderSharedCard(false, true);
   const draft = '  details to keep  ';
