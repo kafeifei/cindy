@@ -16,6 +16,7 @@ import {
   providerGroupMemberKey,
 } from '../../shared/providerGroup.js';
 import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
+import { pluginEngineHostProviderIdFromProviderId } from '../../shared/pluginEngines.js';
 import { parseScheduledModelBaseline } from '../../shared/scheduledModelBaseline.js';
 import { usageModelSelection } from '../../shared/usageModelLabel.js';
 import type { ModelGroupCandidateFacts, ModelGroupCandidateFactsOptions } from './pick.js';
@@ -132,18 +133,32 @@ function isCandidateInExhaustedProviderGroup(
 ): boolean {
   if (!group) return false;
   const candidateDeviceId = candidate.agentDeviceId || null;
-  if (candidateDeviceId === group.ownerDeviceId && candidate.providerId === group.providerId) {
+  const effectiveProviderId = candidateDeviceId === null
+    ? (pluginEngineHostProviderIdFromProviderId(candidate.providerId) ?? candidate.providerId)
+    : candidate.providerId;
+  if (candidateDeviceId === group.ownerDeviceId && effectiveProviderId === group.providerId) {
     return true;
   }
   if (!group.activeMemberKeys) return false;
   if (candidateDeviceId === null) {
     if (group.ownerDeviceId === null) {
-      return group.activeMemberKeys.has(providerGroupLocalAccountKey(candidate.providerId));
+      return group.activeMemberKeys.has(providerGroupLocalAccountKey(effectiveProviderId));
     }
     return Boolean(group.localDeviceId)
-      && group.activeMemberKeys.has(providerGroupMemberKey(group.localDeviceId!, candidate.providerId));
+      && group.activeMemberKeys.has(providerGroupMemberKey(group.localDeviceId!, effectiveProviderId));
   }
   return group.activeMemberKeys.has(providerGroupMemberKey(candidateDeviceId, candidate.providerId));
+}
+
+function candidateDependsOnProvider(
+  candidate: { providerId: string; agentDeviceId?: string },
+  failedProviderId: string,
+  failedLocation: string | undefined,
+): boolean {
+  return (candidate.agentDeviceId || undefined) === failedLocation && (
+    candidate.providerId === failedProviderId
+    || (!failedLocation && pluginEngineHostProviderIdFromProviderId(candidate.providerId) === failedProviderId)
+  );
 }
 
 function isSamePolicyEngine(
@@ -271,17 +286,18 @@ export async function computeModelGroupSwitchOffer(
       const sameModel = excludedModels !== null && excludedModels.has(canonicalSwitchOfferModel(candidate.model));
       const sameGroup = groupExhausted
         ? (exhaustedGroup === undefined
-          ? candidate.providerId === current.providerId
+          ? (candidate.providerId === current.providerId
+            || (!currentLocation && !candidate.agentDeviceId
+              && pluginEngineHostProviderIdFromProviderId(candidate.providerId) === current.providerId))
             && !isProviderShareAgentDeviceId(candidate.agentDeviceId) && !isProviderShareAgentDeviceId(currentLocation)
           : isCandidateInExhaustedProviderGroup(candidate, exhaustedGroup))
         : false;
       const failedOrigin = blockedDelegatedOrigin
-        && (candidate.agentDeviceId || undefined) === groupOriginBase.agentDeviceId
-        && candidate.providerId === groupOriginBase.providerId;
+        && candidateDependsOnProvider(candidate, groupOriginBase.providerId, groupOriginBase.agentDeviceId);
       const failedCurrent = !blockedDelegatedOrigin && (
         key === currentKey
-        || (connectionUnreachable && sameLocation && candidate.providerId === current.providerId)
-        || (accountUnavailable && sameLocation && candidate.providerId === current.providerId && sameAccount)
+        || (connectionUnreachable && candidateDependsOnProvider(candidate, current.providerId, currentLocation))
+        || (accountUnavailable && candidateDependsOnProvider(candidate, current.providerId, currentLocation) && sameAccount)
       );
       const failed = failedCurrent || failedOrigin || sameGroup || sameModel
         || (Boolean(unavailableDeviceId) && candidate.agentDeviceId === unavailableDeviceId);

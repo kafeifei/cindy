@@ -1,8 +1,8 @@
-import type { ProviderView } from '@cindy/model-providers';
+import { modelDisableKey, type ProviderView } from '@cindy/model-providers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildModelGroupRouteNote } from '../../../shared/modelGroupRouteNoteText.js';
-import type { ModelGroupRoute, ModelGroupsConfig } from '../../../shared/modelGroups.js';
+import { modelGroupCandidateKey, type ModelGroupRoute, type ModelGroupsConfig } from '../../../shared/modelGroups.js';
 import {
   pluginEngineHostRoutedProviderId,
   resolveHostRoutedPluginProviderModel,
@@ -20,6 +20,13 @@ import {
   resetRouteSourceCooldownsForTests,
   routeSourceCooldownUntil,
 } from '../sourceCooldown.js';
+import {
+  modelGroupSourceStatus,
+  readModelGroupCustomProviderDeletions,
+  recordModelGroupCustomProviderDeletion,
+} from '../sourceStatus.js';
+import { computeModelGroupSwitchOffer } from '../switchOffer.js';
+import { evaluateModelGroupBeforeSend } from '../turnRouting.js';
 
 const NOW = Date.UTC(2026, 11, 23, 12, 0, 0);
 const DAY_MS = 86_400_000;
@@ -484,5 +491,295 @@ describe('createModelGroupResolver with host-routed ACP candidates', () => {
       .toBe('DeepSeek V4.1 Flash');
     const discovered = buildAiModelGroupDiscovery(config, { providers: views, pluginEngines: engines });
     expect(discovered.customRoutes[0]?.available).toBe(true);
+  });
+});
+
+describe('host-routed ACP source status and disabled-source switching', () => {
+  const model = 'deepseek-v4.1-flash';
+  const hostRoutedSource = { agentKind: 'acp' as const, providerId: DSH_OPENCODE, model };
+
+  it('detects suspended engine, suspended/removed host provider, and disabled host models', () => {
+    const engine = makeDshEngine();
+    const provider = makeOpenCodeProvider();
+
+    expect(modelGroupSourceStatus(hostRoutedSource, [provider], [engine], {})).toEqual({ kind: 'normal' });
+    expect(
+      modelGroupSourceStatus(hostRoutedSource, [makeOpenCodeProvider({ connected: false })], [engine], {}),
+    ).toEqual({ kind: 'normal' });
+    expect(
+      modelGroupSourceStatus(
+        hostRoutedSource,
+        [provider],
+        [makeDshEngine({ availability: { state: 'unavailable' } })],
+        {},
+      ),
+    ).toEqual({ kind: 'normal' });
+
+    expect(
+      modelGroupSourceStatus(hostRoutedSource, [provider], [makeDshEngine({ suspended: true })], {}),
+    ).toEqual({ kind: 'disabled', reason: 'suspended', sourceName: 'DeepSeek Harness' });
+
+    expect(
+      modelGroupSourceStatus(hostRoutedSource, [makeOpenCodeProvider({ suspended: true })], [engine], {}),
+    ).toEqual({ kind: 'disabled', reason: 'suspended', sourceName: 'OpenCode Go' });
+
+    expect(
+      modelGroupSourceStatus(hostRoutedSource, [provider], [engine], { disabledProviders: { [OPENCODE_ID]: true } }),
+    ).toEqual({ kind: 'disabled', reason: 'suspended', sourceName: 'OpenCode Go' });
+
+    expect(
+      modelGroupSourceStatus(hostRoutedSource, [makeOpenCodeProvider({ removed: true })], [engine], {}),
+    ).toEqual({ kind: 'disabled', reason: 'removed', sourceName: 'OpenCode Go' });
+
+    const scope = 'host-routed-delete-scope';
+    recordModelGroupCustomProviderDeletion(scope, OPENCODE_ID, 'OpenCode Go', ['claude-code', 'pi']);
+    expect(
+      modelGroupSourceStatus(hostRoutedSource, [], [engine], {}, readModelGroupCustomProviderDeletions(scope)),
+    ).toEqual({ kind: 'disabled', reason: 'removed', sourceName: 'OpenCode Go' });
+
+    const disabledModelProvider = makeOpenCodeProvider({
+      models: {
+        'claude-code': [{ id: model, name: 'DeepSeek V4.1 Flash', efforts: [], disabled: true }],
+        codex: [],
+        pi: [{ id: model, name: 'DeepSeek V4.1 Flash', efforts: [], disabled: true }],
+      },
+    } as unknown as Partial<ProviderView>);
+    expect(modelGroupSourceStatus(hostRoutedSource, [disabledModelProvider], [engine], {})).toEqual({
+      kind: 'disabled',
+      reason: 'model-disabled',
+      sourceName: 'OpenCode Go',
+      modelName: 'DeepSeek V4.1 Flash',
+    });
+
+    expect(
+      modelGroupSourceStatus(hostRoutedSource, [provider], [engine], {
+        disabledModels: { [modelDisableKey(OPENCODE_ID, model)]: true },
+      }),
+    ).toEqual({
+      kind: 'disabled',
+      reason: 'model-disabled',
+      sourceName: 'OpenCode Go',
+      modelName: 'DeepSeek V4.1 Flash',
+    });
+
+    const xaiProvider = {
+      id: 'xai',
+      name: 'xAI',
+      source: 'builtin',
+      agents: ['codex'],
+      connected: true,
+      auth: { method: 'oauth', native: 'xai' },
+      routing: { codex: { upstream: 'https://api.x.ai/v1', wireProtocol: 'openai-responses' } },
+      models: { codex: [{ id: 'xai/grok-4', name: 'Grok 4', efforts: [] }], 'claude-code': [], pi: [] },
+    } as unknown as ProviderView;
+    const dshXai = { agentKind: 'acp' as const, providerId: pluginEngineHostRoutedProviderId(DSH_KEY, 'xai'), model: 'grok-4' };
+    expect(
+      modelGroupSourceStatus(dshXai, [xaiProvider], [engine], { disabledModels: { [modelDisableKey('xai', 'xai/grok-4')]: true } }),
+    ).toEqual({
+      kind: 'disabled',
+      reason: 'model-disabled',
+      sourceName: 'xAI',
+      modelName: 'Grok 4',
+    });
+
+    const byokProvider = {
+      id: 'byok-corp',
+      name: 'Corp BYOK',
+      source: 'organization',
+      access: { kind: 'managed' },
+      agents: ['claude-code'],
+      connected: true,
+      byokPluginModels: [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', efforts: [], disabled: true, byokPluginEngine: { wireProtocol: 'anthropic-messages' } }],
+      models: { 'claude-code': [], codex: [], pi: [] },
+    } as unknown as ProviderView;
+    const dshByok = { agentKind: 'acp' as const, providerId: pluginEngineHostRoutedProviderId(DSH_KEY, 'byok-corp'), model: 'claude-sonnet-4-6' };
+    expect(modelGroupSourceStatus(dshByok, [byokProvider], [engine], {})).toEqual({
+      kind: 'disabled',
+      reason: 'model-disabled',
+      sourceName: 'Corp BYOK',
+      modelName: 'Claude Sonnet 4.6',
+    });
+
+    expect(
+      modelGroupSourceStatus({ ...hostRoutedSource, agentDeviceId: 'peer-1' }, [makeOpenCodeProvider({ suspended: true })], [engine], {}),
+    ).toEqual({ kind: 'unknown' });
+  });
+
+  it('switches a bound host-routed ACP task with autoSwitch off when its host provider is paused', async () => {
+    const route: ModelGroupRoute = {
+      id: 'dsh-hard-stop',
+      name: 'DeepSeek Group',
+      strategy: 'order',
+      autoSwitch: false,
+      candidates: [
+        { agentKind: 'acp', providerId: DSH_OPENCODE, model },
+        { agentKind: 'acp', providerId: DSH_COMMAND, model },
+      ],
+    };
+    const config: ModelGroupsConfig = { routes: [route] };
+    const views = [makeOpenCodeProvider({ suspended: true }), makeCommandCodeProvider()];
+    const engines = [makeDshEngine()];
+    const resolver = createModelGroupResolver({
+      scope: () => 'owner-a',
+      now: () => NOW,
+      config: () => config,
+      views: async () => views,
+      agents: () => ['claude-code', 'codex', 'pi'],
+      pluginEngines: () => engines,
+      quotaWindows: async () => new Map(),
+      harnessInstalled: async () => true,
+    });
+
+    const decision = await evaluateModelGroupBeforeSend(
+      {
+        readBinding: () => ({
+          selection: { type: 'route', id: route.id },
+          pickedKey: modelGroupCandidateKey(route.candidates[0]),
+          at: NOW - 1_000,
+        }),
+        config: () => config,
+        sourceStatus: (source) => modelGroupSourceStatus(source, views, engines, {}),
+        candidateFacts: (target, context, options) => resolver.candidateFacts(target, context, options),
+        pickWithRouteState: (input) => resolver.pickWithRouteState(input),
+        now: () => NOW,
+      },
+      'session-1',
+      { source: 'user', agentKind: 'acp', providerId: DSH_OPENCODE, model },
+      { hardDisabledOnly: true },
+    );
+
+    expect(decision).toMatchObject({
+      action: 'switch',
+      cause: 'source-disabled',
+      fromSource: 'OpenCode Go',
+      target: { agentKind: 'acp', providerId: DSH_COMMAND, model },
+    });
+  });
+});
+
+describe('computeModelGroupSwitchOffer with host-routed ACP candidates', () => {
+  const model = 'deepseek-v4.1-flash';
+
+  it('skips host-routed ACP backed by the failing native host provider while preserving plugin failure isolation', async () => {
+    const route: ModelGroupRoute = {
+      id: 'mixed-dsh',
+      name: 'DeepSeek Mixed',
+      strategy: 'order',
+      candidates: [
+        { agentKind: 'cc', providerId: OPENCODE_ID, model },
+        { agentKind: 'acp', providerId: DSH_OPENCODE, model },
+        { agentKind: 'cc', providerId: COMMAND_ID, model },
+      ],
+    };
+    const config: ModelGroupsConfig = { routes: [route] };
+    const views = [makeOpenCodeProvider(), makeCommandCodeProvider()];
+    const engines = [makeDshEngine()];
+    const resolver = createModelGroupResolver({
+      scope: () => 'owner-a',
+      now: () => NOW,
+      config: () => config,
+      views: async () => views,
+      agents: () => ['claude-code', 'codex', 'pi'],
+      pluginEngines: () => engines,
+      quotaWindows: async () => new Map(),
+      harnessInstalled: async () => true,
+    });
+
+    const manualOffer = await computeModelGroupSwitchOffer(
+      {
+        readBinding: () => ({
+          selection: { type: 'route', id: route.id },
+          pickedKey: modelGroupCandidateKey(route.candidates[0]),
+          at: NOW - 1_000,
+        }),
+        readSession: async () => ({
+          source: 'user',
+          agentKind: 'cc',
+          providerId: OPENCODE_ID,
+          model,
+        }),
+        isShared: () => false,
+        hasGoal: async () => false,
+        config: () => config,
+        candidateFacts: (target, context, options) => resolver.candidateFacts(target, context, options),
+        now: () => NOW,
+      },
+      'session-host-fail',
+    );
+    expect(manualOffer).toMatchObject({
+      agentKind: 'cc',
+      providerId: COMMAND_ID,
+      model,
+    });
+
+    const recorded: string[] = [];
+    const autoOffer = await computeModelGroupSwitchOffer(
+      {
+        readBinding: () => ({
+          selection: { type: 'route', id: route.id },
+          pickedKey: modelGroupCandidateKey(route.candidates[0]),
+          at: NOW - 1_000,
+        }),
+        readSession: async () => ({
+          source: 'user',
+          agentKind: 'cc',
+          providerId: OPENCODE_ID,
+          model,
+        }),
+        isShared: () => false,
+        hasGoal: async () => false,
+        config: () => config,
+        candidateFacts: (target, context, options) => resolver.candidateFacts(target, context, options),
+        now: () => NOW,
+      },
+      'session-host-fail-auto',
+      {
+        visited: new Set(),
+        accountUnavailable: true,
+        discardUnavailableOnNull: true,
+        recordUnavailable: (candidate) => recorded.push(candidate.providerId),
+        current: { agentKind: 'cc', providerId: OPENCODE_ID, model },
+      },
+    );
+    expect(autoOffer).toMatchObject({
+      agentKind: 'cc',
+      providerId: COMMAND_ID,
+      model,
+    });
+    expect(recorded).toContain(DSH_OPENCODE);
+
+    const pluginFailOffer = await computeModelGroupSwitchOffer(
+      {
+        readBinding: () => ({
+          selection: { type: 'route', id: route.id },
+          pickedKey: modelGroupCandidateKey(route.candidates[1]),
+          at: NOW - 1_000,
+        }),
+        readSession: async () => ({
+          source: 'user',
+          agentKind: 'acp',
+          providerId: DSH_OPENCODE,
+          model,
+        }),
+        isShared: () => false,
+        hasGoal: async () => false,
+        config: () => config,
+        candidateFacts: (target, context, options) => resolver.candidateFacts(target, context, options),
+        now: () => NOW,
+      },
+      'session-plugin-fail',
+      {
+        visited: new Set(),
+        accountUnavailable: false,
+        connectionUnreachable: true,
+        recordUnavailable: () => {},
+        current: { agentKind: 'acp', providerId: DSH_OPENCODE, model },
+      },
+    );
+    expect(pluginFailOffer).toMatchObject({
+      agentKind: 'cc',
+      providerId: OPENCODE_ID,
+      model,
+    });
   });
 });
