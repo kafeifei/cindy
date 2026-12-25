@@ -47,9 +47,11 @@ export function createImRegionalHandover(ports: RegionalHostPorts) {
       }
       try {
         lease.assertCurrent();
-      } catch {
-        ownership.releaseRetired();
-        return null;
+      } catch (error) {
+        if (!(error instanceof Error) || (error as { code?: unknown }).code !== 'WRITER_STILL_RUNNING') {
+          ownership.releaseRetired();
+          return null;
+        }
       }
       return ownership.retireCleanly(previous);
     },

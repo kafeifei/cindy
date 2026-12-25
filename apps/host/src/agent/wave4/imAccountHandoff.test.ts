@@ -1099,3 +1099,54 @@ test('a drain that finishes while the regional claim is being granted still rele
   assert.ok(added.connection.id);
   assert.equal(f.state.personalLive, 1);
 });
+
+test('a hold during the regional claim grant writes abort so Desktop reclaims after the hold is released', async t => {
+  let grant: (() => Promise<void>) | undefined;
+  const f = await createHandoffFixture(t, {}, {
+    async acquireHandoff(input) {
+      const claim = await acquireRegionalImHandoff(input);
+      await grant?.();
+      return claim;
+    },
+  });
+  await f.winPersonal.retire();
+  let paused: Promise<void> | undefined;
+  grant = async () => {
+    grant = undefined;
+    f.state.held = true;
+    f.state.generation++;
+    paused = f.center.pause();
+    await Promise.race([paused, setImmediate()]);
+  };
+
+  await assert.rejects(f.winControl.handover('take', 'move', 2));
+  assert.ok(paused, 'the hold landed during the claim grant');
+  await paused;
+  f.state.held = false;
+  f.center.resume();
+
+  const reclaimed = await f.gate.reclaim('after-hold', 2);
+  assert.equal(reclaimed.phase, 'active');
+  assert.equal(reclaimed.epoch, 3);
+  assert.equal(reclaimed.holder, 'desktop');
+  assert.equal(f.gate.phase(), 'local');
+});
+
+test('closing the Host while an active regional session is held writes abort so Desktop reclaims', async t => {
+  const f = await createHandoffFixture(t, {});
+  await f.winControl.handover('take', 'move', 2);
+  await f.winControl.handover('active', 'move', 2);
+  await f.center.whenTeammatesReady();
+
+  f.state.held = true;
+  f.state.generation++;
+  await f.center.pause();
+  await f.center.close();
+  f.state.held = false;
+
+  const reclaimed = await f.gate.reclaim('after-host-close', 2);
+  assert.equal(reclaimed.phase, 'active');
+  assert.equal(reclaimed.epoch, 3);
+  assert.equal(reclaimed.holder, 'desktop');
+  assert.equal(f.gate.phase(), 'local');
+});
