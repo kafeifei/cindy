@@ -701,8 +701,9 @@ function CreateWorkerPopoverForm({
   const executionDevice = executionDevices.find((d) => d.deviceId === executionDeviceId) ?? null;
   const canReadExecutionDevice = (id: string) =>
     !leadDeviceId || id === controllerDeviceId || controllerDevices?.some((device) => device.deviceId === id && device.online) === true;
-  const executionDeviceUnavailable = !!executionDeviceId
-    && (!executionDevice?.supported || !canReadExecutionDevice(executionDeviceId));
+  const sshAgentDeviceUnsupported = sshRemote === true && agentDeviceId !== null;
+  const executionDeviceUnavailable = sshAgentDeviceUnsupported
+    || (!!executionDeviceId && (!executionDevice?.supported || !canReadExecutionDevice(executionDeviceId)));
   directoryTargetRef.current = { deviceId: executionDeviceId, open: open && !executionDeviceUnavailable, pickerOpen: directoryPickerOpen && !executionDeviceUnavailable };
   const executionProjectScope = JSON.stringify([owner, executionDeviceId]);
   const readExecutionProjects = open && !inactiveTeamMember && !!executionDeviceId && !executionRunsHere && !executionDeviceUnavailable;
@@ -1981,7 +1982,7 @@ function CreateWorkerPopoverForm({
   );
   const restoredPluginLocationBlocked =
     pluginEngineOrigin === 'restored' && !!activePluginEngine && agentLocationUnsendable;
-  const savedModelUnavailable = prefsRestored && (
+  const savedModelUnavailable = prefsRestored && !executionDeviceUnavailable && (
     remoteEffortUnavailable
     || restoredPluginEngineUnavailable
     || leadPluginEngineRestricted
@@ -2480,6 +2481,17 @@ function CreateWorkerPopoverForm({
     && (Boolean(draft.project.target) || draft.project.worktreeChecked);
   const sshDeviceUnsupported = sshRemote === true && (Boolean(executionDeviceId) || agentDeviceId !== null);
   const sshCompanionUnsupported = sshRemote === true && Boolean(selectedBotKey);
+  const clearSshDevice = () => {
+    let nextPluginEngine = pluginEngine;
+    if (pluginEngine?.deviceId) {
+      const { deviceId: _deviceId, ...rest } = pluginEngine;
+      nextPluginEngine = rest;
+    }
+    patchDraft({
+      executionDeviceId: null, remoteDirMode: 'dialogue', remoteDir: '', agentDeviceId: null,
+      ...(nextPluginEngine !== pluginEngine ? { pluginEngine: nextPluginEngine } : {}),
+    });
+  };
   const workerFeedback = <>
       {permissionResetError && <ErrorNotice message={t(permissionResetError)} />}
       {sshProjectUnsupported && <ErrorNotice
@@ -2490,7 +2502,7 @@ function CreateWorkerPopoverForm({
       {sshDeviceUnsupported && <ErrorNotice
         role="status"
         message={t('orca.teamView.favorites.fix.executionDevice')}
-        actions={<Button size="sm" variant="secondary" tone="quiet" onClick={() => patchDraft({ executionDeviceId: null, remoteDirMode: 'dialogue', remoteDir: '', agentDeviceId: null })}>{t('orca.teamView.favorites.clearExecutionDevice')}</Button>}
+        actions={<Button size="sm" variant="secondary" tone="quiet" onClick={clearSshDevice}>{t('orca.teamView.favorites.clearExecutionDevice')}</Button>}
       />}
       {sshCompanionUnsupported && <ErrorNotice
         role="status"
