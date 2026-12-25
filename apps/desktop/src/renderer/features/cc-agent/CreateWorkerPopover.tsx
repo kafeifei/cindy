@@ -2478,7 +2478,7 @@ function CreateWorkerPopoverForm({
     };
   const sshProjectUnsupported = sshRemote === true && !executionDeviceId
     && (Boolean(draft.project.target) || draft.project.worktreeChecked);
-  const sshDeviceUnsupported = sshRemote === true && Boolean(executionDeviceId);
+  const sshDeviceUnsupported = sshRemote === true && (Boolean(executionDeviceId) || agentDeviceId !== null);
   const sshCompanionUnsupported = sshRemote === true && Boolean(selectedBotKey);
   const workerFeedback = <>
       {permissionResetError && <ErrorNotice message={t(permissionResetError)} />}
@@ -2490,7 +2490,7 @@ function CreateWorkerPopoverForm({
       {sshDeviceUnsupported && <ErrorNotice
         role="status"
         message={t('orca.teamView.favorites.fix.executionDevice')}
-        actions={<Button size="sm" variant="secondary" tone="quiet" onClick={() => patchDraft({ executionDeviceId: null, remoteDirMode: 'dialogue', remoteDir: '' })}>{t('orca.teamView.favorites.clearExecutionDevice')}</Button>}
+        actions={<Button size="sm" variant="secondary" tone="quiet" onClick={() => patchDraft({ executionDeviceId: null, remoteDirMode: 'dialogue', remoteDir: '', agentDeviceId: null })}>{t('orca.teamView.favorites.clearExecutionDevice')}</Button>}
       />}
       {sshCompanionUnsupported && <ErrorNotice
         role="status"
@@ -2582,6 +2582,7 @@ function CreateWorkerPopoverForm({
     if ((teamEnable?.remoteFirstTeam || teamEnable?.newTask?.recheckPermissionDefaults) && !permissionState && !values.permissionChosen) return null;
     if (sshRemote === true && (
       values.executionDeviceId !== null
+      || values.agentDeviceId !== null
       || values.selectedBotKey !== null
       || unsupportedSshWorkerModel(values)
       || values.project.worktreeChecked

@@ -2987,6 +2987,76 @@ describe('CreateWorkerPopover', () => {
     ]);
   });
 
+  it('flags an SSH saved team member whose Agent is on another computer and moves it to the SSH host', async () => {
+    vi.stubEnv('DEV', true);
+    vi.stubEnv('VITE_CINDY_ORCA_TEAM_MODE', '1');
+    const owner = 'ssh-team-shared-agent-entry';
+    setDataOwnerGeneration(owner);
+    vi.stubGlobal('navigator', {
+      locks: { request: async <T,>(_key: string, run: () => T) => run() },
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      setDataOwnerGeneration(null);
+    });
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      workerPrefsOwnerScopeKey,
+      orcaSavedTeams: createMemoryOrcaSavedTeamsIpc(),
+      maker: { listAvailableAgents: async () => ['codex'] },
+      localDb: { orcaWorkflows: {
+        getCollaborationSettings: async () => ({ workerHardLimit: 10, workerSoftLimit: 8 }),
+        listWorkersByLeads: async () => ({ lead: [] }),
+      } },
+      worktreeListBranches: vi.fn(async () => []),
+      getNewMakerWorktreeBranchPreference: vi.fn(async () => null),
+    };
+    const base = { agent: 'codex', model: 'codex/gpt-5.5', providerId: null, effort: 'high' } as const;
+    const members: OrcaTeamFavoriteMember[] = [
+      { ...base, role: 'shared', agentDeviceId: 'share:abc' },
+      { ...base, role: 'reviewer' },
+    ];
+    expect((await saveOrcaTeamFavorite(owner, { name: 'SSH shared agent', members })).ok).toBe(true);
+    const onSubmit = vi.fn<NonNullable<CreateWorkerPopoverProps['teamEnable']>['onSubmit']>().mockReturnValue(true);
+    render(<CreateWorkerPopover
+      leadSessionId="lead"
+      open
+      sshRemote
+      onClose={vi.fn()}
+      onCreate={vi.fn()}
+      leadModel={{ agent: 'codex', model: 'codex/gpt-5.5' }}
+      teamEnable={{ leadName: 'Task', onSubmit }}
+      favoritesContext={{ leadSessionId: 'lead', leadIsOnCurrentComputer: true, sshRemote: true, capabilities: null }}
+    />);
+    fireEvent.click(screen.getByRole('radio', { name: 'orca.teamMode.team' }));
+    const favorite = await screen.findByRole<HTMLButtonElement>('button', { name: 'SSH shared agent' });
+    await waitFor(() => expect(favorite.disabled).toBe(false));
+    await act(async () => fireEvent.click(favorite));
+    await waitFor(() => expect(favorite.getAttribute('aria-pressed')).toBe('true'));
+    const start = () => screen.getByRole<HTMLButtonElement>('button', { name: 'orca.teamView.start' });
+    const memberList = within(screen.getByRole('region', { name: 'orca.teamView.members' }));
+    const settings = within(screen.getByRole('complementary', { name: 'orca.teamView.memberSettings' }));
+    const card = (name: string) => memberList.getByRole('button', { name });
+    const warning = (name: string) => {
+      const described = card(name).getAttribute('aria-describedby')?.split(' ')
+        .map(id => document.getElementById(id)?.textContent).filter(Boolean).join(' ');
+      return described ?? '';
+    };
+    await waitFor(() => expect(start().disabled).toBe(true));
+    expect(warning('shared')).toContain('orca.teamView.favorites.fix.executionDevice');
+    expect(warning('orca.createWorker.templates.reviewer.name')).not.toContain('orca.teamView.favorites.fix.');
+    fireEvent.click(card('shared'));
+    await act(async () => fireEvent.click(await settings.findByRole('button', { name: 'orca.teamView.favorites.clearExecutionDevice' })));
+    await waitFor(() => expect(start().disabled).toBe(false));
+    fireEvent.click(start());
+    expect(onSubmit).toHaveBeenCalledOnce();
+    const [created] = onSubmit.mock.calls[0]!;
+    expect(created.map(({ form }) => ({ role: form.role, model: form.model, agentDeviceId: form.agentDeviceId }))).toEqual([
+      { role: 'shared', model: 'codex/gpt-5.5', agentDeviceId: undefined },
+      { role: 'reviewer', model: 'codex/gpt-5.5', agentDeviceId: undefined },
+    ]);
+    expect(listOrcaTeamFavorites(owner)[0]?.members).toEqual(members);
+  });
+
   it('applies SSH saved teams with draft-only fixes for incompatible members and never changes the saved template', async () => {
     for (const sheet of [...document.styleSheets]) {
       const owner = sheet.ownerNode;
