@@ -3,7 +3,10 @@ import type {
   MobileMessageRenderItem,
   MobileWorkChildItem,
 } from '@/session/messageRenderModel';
-import { projectConversationShareMessage } from '@/session/conversationShareProjection';
+import {
+  conversationShareVisibleUserBody,
+  projectConversationShareMessage,
+} from '@/session/conversationShareProjection';
 import type { ConversationShareMessage } from '@/session/conversationShareWebViewHtml';
 import { isShareableMessage } from '@/session/shareSelectionStore';
 import {
@@ -53,8 +56,11 @@ export function collectConversationShareMessages(
       const collapseThreshold = item.message.automationOrigin
         ? AUTOMATION_USER_MESSAGE_VISUAL_LINE_THRESHOLD
         : LONG_USER_MESSAGE_VISUAL_LINE_THRESHOLD;
+      const visibleBody = item.message.kind === 'user'
+        ? conversationShareVisibleUserBody(item.message.body)
+        : item.message.body;
       const maxVisibleLines = item.message.kind === 'user'
-        && mayExceedVisualLineThreshold(item.message.body, collapseThreshold)
+        && mayExceedVisualLineThreshold(visibleBody, collapseThreshold)
         ? item.message.automationOrigin
           ? AUTOMATION_USER_MESSAGE_COLLAPSED_LINES
           : LONG_USER_MESSAGE_COLLAPSED_LINES

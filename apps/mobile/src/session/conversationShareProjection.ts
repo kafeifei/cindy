@@ -2,6 +2,7 @@ import {
   parseChatQuoteSegments,
   stripChatQuoteMarkerLines,
 } from '@cindy/maker-shared/chat-quotes';
+import { splitGhostDirective } from '@cindy/maker-shared/ghost-command';
 import { slashCommandDisplayLabel } from '@cindy/maker-shared/composer-palette';
 import {
   type ConversationShareAttachment,
@@ -32,6 +33,10 @@ type ConversationShareSourceMessage = Pick<
   | 'slashCommandRanges'
 >;
 
+export function conversationShareVisibleUserBody(body: string): string {
+  return splitGhostDirective(body)?.body ?? body;
+}
+
 export function projectConversationShareMessage(
   clientId: string,
   message: ConversationShareSourceMessage,
@@ -57,13 +62,14 @@ export function projectConversationShareMessage(
     };
   }
 
+  const visibleUserBody = conversationShareVisibleUserBody(message.body);
   const quoteSegments = message.quotesEncoded
-    ? parseChatQuoteSegments(message.body)
-    : message.body
-      ? [{ kind: 'text' as const, text: message.body }]
+    ? parseChatQuoteSegments(visibleUserBody)
+    : visibleUserBody
+      ? [{ kind: 'text' as const, text: visibleUserBody }]
       : [];
   const tokens = buildVisibleSentInlineTokens(
-    message.body,
+    visibleUserBody,
     quoteSegments,
     message.pastedTextRanges,
     message.slashCommandRanges,

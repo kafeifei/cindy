@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { expandGhostCommand } from '@cindy/maker-shared/ghost-command';
 
 import {
   collectConversationShareBlockIds,
@@ -59,6 +60,20 @@ function projectedIds(
 }
 
 describe('collectConversationShareMessages', () => {
+  it('插件指令不计入未挂载用户消息的分享图收起判定', () => {
+    const visibleBody = '$art\n' + Array.from({ length: 10 }, (_, index) => String(index)).join('\n');
+    const expanded = expandGhostCommand(visibleBody, [
+      { manifest: { id: 'art', name: 'Art', command: 'art' }, enabled: true },
+    ]);
+    expect(expanded).toContain('ghost_call');
+
+    const [message] = collectConversationShareMessages([
+      messageItem('plugin-long', 'user', { body: expanded }),
+    ], () => false);
+
+    expect(message?.body).toBe(visibleBody);
+  });
+
   it('未挂载的长用户消息按桌面收起档位保守投影', () => {
     const longBody = Array.from({ length: 15 }, (_, index) => `line ${index + 1}`).join('\n');
     const automationBody = Array.from({ length: 6 }, (_, index) => `step ${index + 1}`).join('\n');
