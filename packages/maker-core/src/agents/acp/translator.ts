@@ -275,7 +275,11 @@ export class AcpUpdateTranslator {
       case 'tool_call_update': {
         if (this.isRejectedToolUpdate(update)) return events;
         const fields = normalizeToolCallFields(update);
-        if (fields) this.upsertTool(fields, events);
+        if (fields && (update.sessionUpdate === 'tool_call'
+          || this.tools.has(fields.toolCallId)
+          || this.startsToolFromUpdate(fields))) {
+          this.upsertTool(fields, events);
+        }
         return events;
       }
       case 'plan':
@@ -466,6 +470,11 @@ export class AcpUpdateTranslator {
     }
     this.tools.clear();
     return events;
+  }
+
+  private startsToolFromUpdate(fields: AcpToolCallFields): boolean {
+    if (fields.status !== 'pending' && fields.status !== 'in_progress') return false;
+    return fields.title !== undefined || fields.name !== undefined || fields.kind !== undefined;
   }
 
   private upsertTool(fields: AcpToolCallFields, events: AgentEvent[]): ToolState {
