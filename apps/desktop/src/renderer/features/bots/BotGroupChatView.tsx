@@ -1012,7 +1012,8 @@ function BotGroupChatContent({ groupId, direct }: { groupId: string; direct: boo
     : !state.olderHasMore && !state.group.hasMoreBefore ? null
     : state.older.length > 0 ? (state.olderBeforeSequence ?? state.older[0]?.sequence)
     : state.group.pageOldestSequence;
-  const start = direct || notificationTarget ? null : reading.start(group, group?.readSequence, verified, tailFloor);
+  const entry = direct || notificationTarget ? null : reading.start(group, group?.readSequence, verified, tailFloor);
+  const start = verified ? entry : null;
   const separate = start !== null && !reading.reachesTail(tailMessages, tailFloor);
   const refusalScope = refusedReadScope(owner, groupId, direct, historyRevision);
   const accessRefused = useSyncExternalStore(subscribeRefusedReads, () => refusedReads.has(refusalScope));
@@ -1051,12 +1052,12 @@ function BotGroupChatContent({ groupId, direct }: { groupId: string; direct: boo
   const [tailFallback, setTailFallback] = useState<{ reading: BotGroupUnreadWindow; allowed: boolean } | null>(null);
   const reloadedHistoryRef = useRef<string | null>(null);
   const loadForward = useCallback(() => {
-    if (start === null) return;
+    if (entry === null) return;
     if (!verified) {
-      reading.prefetch(start, fetchForward);
+      reading.prefetch(entry, fetchForward);
       return;
     }
-    void reading.load(start, async (after) => {
+    void reading.load(entry, async (after) => {
       try {
         const next = await fetchForward(after);
         if (readingRef.current === reading) reloadedHistoryRef.current = null;
@@ -1077,7 +1078,7 @@ function BotGroupChatContent({ groupId, direct }: { groupId: string; direct: boo
         throw error;
       }
     });
-  }, [groupId, historyRevision, owner, reading, start, verified, fetchForward, acceptHistoryPage]);
+  }, [groupId, historyRevision, owner, reading, entry, verified, fetchForward, acceptHistoryPage]);
   const retryForward = () => {
     reloadedHistoryRef.current = null;
     if (accessRefused && (start === null || !verified || page.loaded && page.next === null)) loadRef.current();

@@ -5719,6 +5719,30 @@ it('shows the NEW unread divider for server groups from readSequence across stal
   } finally { mocks.cachedGroup = null; focus.mockRestore(); resetBotReadStateForTests(); }
 });
 
+it('keeps cached messages visible while the live read is pending even when the cached detail has an unread window', async () => {
+  mocks.cachedGroup = detail({
+    serverBacked: true, historyRevision: 'rev-a', readSequence: '1', hasMoreBefore: true,
+    pageOldestSequence: 10, serverUnread: { count: 5, mentioned: false },
+    messages: [msg({ id: 'm10', sequence: 10, content: 'Cached 10' }), msg({ id: 'm11', sequence: 11, content: 'Cached 11' })],
+  });
+  let finish!: (value: unknown) => void;
+  mocks.getBotGroup.mockImplementation((_groupId: string, options?: { beforeSequence?: number }) => options?.beforeSequence !== undefined
+    ? Promise.resolve({ ok: true, group: detail({
+        serverBacked: true, historyRevision: 'rev-a', readSequence: '1', hasMoreBefore: false,
+        messages: [msg({ id: 'm9', sequence: 9, content: 'Earlier 9' })],
+      }) })
+    : new Promise(resolve => { finish = resolve; }));
+  try {
+    renderView();
+    expect(await screen.findByText('Cached 11')).toBeTruthy();
+    expect(screen.getByText('Cached 10')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'bots.groupChat.timeline.loadEarlier' }));
+    expect(await screen.findByText('Earlier 9')).toBeTruthy();
+    await act(async () => finish({ ok: true, group: { ...mocks.cachedGroup!, serverUnread: { count: 0, mentioned: false }, readSequence: '11' } }));
+    expect(screen.getByText('Cached 11')).toBeTruthy();
+  } finally { mocks.cachedGroup = null; resetBotReadStateForTests(); }
+});
+
 it('does not mark messages already read on another device as NEW when reopening from cache', async () => {
   const cached = detail({
     serverBacked: true, readSequence: '1', serverUnread: { count: 1, mentioned: false },
