@@ -2242,4 +2242,70 @@ describe('remote history reads against a busy peer', () => {
       vi.useRealTimers();
     }
   });
+
+  it('halts content recovery on terminal history rejection even when an expanded work group has incomplete details', async () => {
+    vi.useFakeTimers();
+    const s = sid();
+    const healthy = host.invoke.getMockImplementation()!;
+    let recovery: ReturnType<typeof createRemoteContentRecovery> | undefined;
+    try {
+      host.enableHistoryView(true);
+      const user = dbMessage(s, 'question', 'question', '2026-06-15T00:00:00Z', 'user');
+      const thought = {
+        ...dbMessage(s, 'thought', '', '2026-06-15T00:00:01Z', 'thinking'),
+        content: { kind: 'thinking', text: 'sealed thought', durationMs: 2000, finishedAt: Date.parse('2026-06-15T00:00:03Z') },
+      };
+      host.seedSession(s, {}, [user, thought]);
+      remoteProjectsStore.setDeviceSessions(DEVICE_ID, 'Mac A', [{ id: s } as Session]);
+      makerChatStore.enterView(s);
+      makerChatStore.ensureInitialMessages(s);
+      await vi.advanceTimersByTimeAsync(0);
+      const view = getRemoteHistoryView(s)!;
+      expect(view.getSnapshot().ready).toBe(true);
+      const group = view.getSnapshot().items.find((item) => item.type === 'work')!;
+      expect(group).toBeDefined();
+
+      host.invoke.mockImplementation(async (device, channel, args) => {
+        if (channel === 'local-db:messages:view' || channel === 'local-db:messages:work-details') {
+          throw new Error('[NOT_FOUND] Session does not exist');
+        }
+        return healthy(device, channel, args);
+      });
+      view.setExpanded(group.key, true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(view.getSnapshot().details.get(group.key)?.complete).toBe(false);
+
+      const subscribe = vi.fn(async () => undefined);
+      const onHalted = vi.fn();
+      recovery = createRemoteContentRecovery({
+        subscribe,
+        reconcile: () => makerChatStore.reconcileRemoteMessages(s, { freshHistory: true }),
+        changed: vi.fn(),
+        completed: vi.fn(),
+        onHalted,
+        retryMs: 1_000,
+      });
+      const readsBefore = historyReads();
+      const detailCallsBefore = host.invoke.mock.calls.filter(([, ch]) => ch === 'local-db:messages:work-details').length;
+      const listCallsBefore = host.invoke.mock.calls.filter(([, ch]) => ch === 'local-db:messages:list').length;
+      recovery.request(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(recovery.isHalted()).toBe(true);
+      expect(onHalted).toHaveBeenCalledTimes(1);
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      expect(historyReads()).toBe(readsBefore + 1);
+      expect(host.invoke.mock.calls.filter(([, ch]) => ch === 'local-db:messages:work-details').length).toBe(detailCallsBefore);
+
+      await expect(makerChatStore.reconcileRemoteMessages(s)).rejects.toThrow('[NOT_FOUND] Session does not exist');
+      await expect(makerChatStore.reconcileRemoteMessages(s, { force: true })).rejects.toThrow('[NOT_FOUND] Session does not exist');
+      expect(host.invoke.mock.calls.filter(([, ch]) => ch === 'local-db:messages:work-details').length).toBe(detailCallsBefore);
+      expect(host.invoke.mock.calls.filter(([, ch]) => ch === 'local-db:messages:list').length).toBe(listCallsBefore);
+    } finally {
+      recovery?.dispose();
+      host.invoke.mockImplementation(healthy);
+      makerChatStore.purgeSession(s);
+      vi.useRealTimers();
+    }
+  });
 });
