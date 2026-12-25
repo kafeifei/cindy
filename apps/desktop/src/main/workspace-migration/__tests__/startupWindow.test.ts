@@ -127,6 +127,47 @@ describe('registerWorkspaceMigrationWindow', () => {
     f.close();
   });
 
+  it('keeps observing progress when the initial snapshot times out before the Host starts the workspace migration', async () => {
+    const f = await startFixture('win-token-slow', 'host-win-slow');
+    const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+      originalTimeout(ms === 5000 ? 5 : ms),
+    );
+    delegatedHostAuth.state = makeAuthState({ user: { id: 'user-win' }, ownerGeneration: 3 }) as never;
+
+    expect(await f.handler({ sender: f.main.webContents, senderFrame: f.main.mainFrame })).toBeNull();
+    timeout.mockRestore();
+
+    const stepGate = Promise.withResolvers<void>();
+    const doneGate = Promise.withResolvers<void>();
+    const opening = f.projection.open(
+      { owner: 'user-win', realm: 'global', generation: 3, ownerRoot: '/tmp/ws-win-owner' },
+      () => true,
+      async () => {
+        const job = beginWorkspaceMigrationStartupProgress('req-win-slow', 1, Date.now, '/tmp/ws-win-owner');
+        job.update({ phase: 'copying', progress: 35, copiedBytes: 350, totalBytes: 1000 });
+        await stepGate.promise;
+        job.update({ phase: 'verifying', progress: 75, copiedBytes: 750, totalBytes: 1000 });
+        await doneGate.promise;
+        job.finish();
+      },
+    );
+
+    await vi.waitFor(() => {
+      expect(f.main.sent.some(msg => msg.channel === WORKSPACE_MIGRATION_STARTUP_PROGRESS_CHANGED_CHANNEL && (msg.payload as WorkspaceMigrationStartupProgress | null)?.progress === 35)).toBe(true);
+    });
+    stepGate.resolve();
+    await vi.waitFor(() => {
+      expect(f.main.sent.some(msg => msg.channel === WORKSPACE_MIGRATION_STARTUP_PROGRESS_CHANGED_CHANNEL && (msg.payload as WorkspaceMigrationStartupProgress | null)?.phase === 'verifying')).toBe(true);
+    });
+    doneGate.resolve();
+    await opening;
+    await vi.waitFor(() => {
+      expect(f.main.sent.at(-1)).toEqual({ channel: WORKSPACE_MIGRATION_STARTUP_PROGRESS_CHANGED_CHANNEL, payload: null });
+    });
+    f.close();
+  });
+
   it('invalidates active observer on owner switch and stops forwarding on main-frame navigation', async () => {
     const f = await startFixture('win-token-2', 'host-win-2');
     const navStep = Promise.withResolvers<void>();

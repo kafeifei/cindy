@@ -160,6 +160,7 @@ export function registerWorkspaceMigrationWindow(
       return snapshot;
     } catch (error) {
       if (abort.signal.aborted) throw error;
+      if (original() && (!bound || valid(...bound))) startObserver(sender, frame!, original);
       return null;
     } finally {
       stopWatching();
