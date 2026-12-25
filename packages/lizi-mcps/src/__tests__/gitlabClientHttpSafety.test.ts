@@ -128,6 +128,56 @@ describe('fetchWithSafeRedirect', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses HTTPS→HTTP same-host downgrade with a downgrade error and no replay', async () => {
+    const spy = vi
+      .fn<FetchImpl>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'http://gitlab.example.com/api/v4/user' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response('leaked', { status: 200 }));
+    vi.stubGlobal('fetch', spy);
+    const err = await fetchWithSafeRedirect('https://gitlab.example.com/api/v4/user', {
+      headers: { 'PRIVATE-TOKEN': 'SECRET' },
+    }).catch(e => e);
+    expect(err).toBeInstanceOf(GitlabApiError);
+    expect(err.message).toMatch(/downgrade/);
+    expect(err.message).toMatch(/HTTPS→HTTP/);
+    expect(err.message).not.toMatch(/cross-host/);
+    expect(err.status).toBe(302);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][0]).toBe('https://gitlab.example.com/api/v4/user');
+  });
+
+  it('refuses an HTTPS→HTTP downgrade after an HTTP→HTTPS upgrade hop', async () => {
+    const spy = vi
+      .fn<FetchImpl>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 301,
+          headers: { location: 'https://git.internal.example/api/v4/user' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'http://git.internal.example/api/v4/user' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response('leaked', { status: 200 }));
+    vi.stubGlobal('fetch', spy);
+    const err = await fetchWithSafeRedirect('http://git.internal.example/api/v4/user', {
+      headers: { 'PRIVATE-TOKEN': 'SECRET' },
+    }).catch(e => e);
+    expect(err).toBeInstanceOf(GitlabApiError);
+    expect(err.message).toMatch(/downgrade/);
+    expect(err.message).not.toMatch(/cross-host/);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[1][0]).toBe('https://git.internal.example/api/v4/user');
+  });
+
   it('throws on too many redirects with last 3xx status', async () => {
     const spy = vi.fn<FetchImpl>(async () =>
       new Response(null, {
@@ -188,6 +238,29 @@ describe('GitlabClient.request() end-to-end redirect safety', () => {
       projectPath: 'grp/proj',
     });
     await expect(rawRequest(client)('GET', '/user')).rejects.toBeInstanceOf(GitlabApiError);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][0]).toBe('https://gitlab.example.com/api/v4/user');
+  });
+
+  it('throws GitlabApiError on same-host HTTPS→HTTP downgrade, token not replayed over http', async () => {
+    const spy = vi
+      .fn<FetchImpl>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 301,
+          headers: { location: 'http://gitlab.example.com/api/v4/user' },
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.stubGlobal('fetch', spy);
+    const client = new GitlabClient({
+      token: 'SECRET-TOKEN',
+      baseUrl: 'https://gitlab.example.com',
+      projectPath: 'grp/proj',
+    });
+    const err = await rawRequest(client)('GET', '/user').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GitlabApiError);
+    expect((err as GitlabApiError).message).toMatch(/downgrade/);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls[0][0]).toBe('https://gitlab.example.com/api/v4/user');
   });

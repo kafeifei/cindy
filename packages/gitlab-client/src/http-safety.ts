@@ -47,11 +47,10 @@ export async function fetchWithSafeRedirect(
   maxRedirects = MAX_REDIRECTS,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
-  const { origin, host, protocol } = new URL(url);
-  let current = url;
+  let current = new URL(url);
   let lastStatus = 0;
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const res = await fetchImpl(current, { ...init, redirect: 'manual' });
+    const res = await fetchImpl(current.toString(), { ...init, redirect: 'manual' });
     if (res.status < 300 || res.status >= 400) return res;
     lastStatus = res.status;
     const location = res.headers.get('location');
@@ -65,16 +64,21 @@ export async function fetchWithSafeRedirect(
         res.status,
       );
     }
-    const isHostChange = target.host !== host;
-    const isDowngrade = target.protocol === 'http:' && protocol === 'https:';
-    if (isHostChange || isDowngrade) {
+    if (target.host !== current.host) {
       throw new GitlabApiError(
-        `GitLab refused cross-host redirect ${origin} → ${target.origin} ` +
+        `GitLab refused cross-host redirect ${current.origin} → ${target.origin} ` +
           '(PRIVATE-TOKEN not replayed across hosts)',
         res.status,
       );
     }
-    current = target.toString();
+    if (current.protocol === 'https:' && target.protocol === 'http:') {
+      throw new GitlabApiError(
+        `GitLab refused HTTPS→HTTP downgrade redirect ${current.origin} → ${target.origin} ` +
+          '(PRIVATE-TOKEN not replayed over plaintext; check the instance external_url uses https)',
+        res.status,
+      );
+    }
+    current = target;
   }
   throw new GitlabApiError(
     `GitLab too many redirects (> ${maxRedirects})`,
