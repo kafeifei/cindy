@@ -178,6 +178,33 @@ describe('provider party usage store', () => {
     expect(store.history('anthropic').self.days[0]?.day).toBe('2026-10-11');
   });
 
+  it('counts owner 30-day usage as 30 calendar days of input and output tokens without cache', () => {
+    const file = path.join(dir, 'owner-limit.json');
+    let now = new Date(2026, 10, 23, 12).getTime();
+    const store = createProviderPartyUsageStore(file, { now: () => now });
+    const usage = (input: number, output: number, cacheRead: number, cacheCreate: number) => ({
+      providerId: 'anthropic', kind: 'claude-code', memberKey: 'local',
+      samples: [{ model: 'opus', turns: 1, inputTokens: input, outputTokens: output,
+        cacheReadTokens: cacheRead, cacheCreateTokens: cacheCreate, sdkCostUsd: 0 }],
+    });
+    store.record({ kind: 'local' }, usage(500, 0, 0, 0));
+    now = new Date(2026, 10, 24, 12).getTime();
+    store.record({ kind: 'local' }, usage(300, 50, 1000, 200));
+    now = new Date(2026, 11, 23, 12).getTime();
+    store.record({ kind: 'device', deviceId: 'laptop' }, usage(100, 50, 500, 0));
+    store.record({ kind: 'relay', deviceId: 'relay' }, usage(9000, 0, 0, 0));
+    store.record({ kind: 'group', deviceId: 'group' }, usage(9000, 0, 0, 0));
+    store.record({ kind: 'local' }, { ...usage(9000, 0, 0, 0), providerId: 'openai' });
+
+    expect(store.tokenSnapshot('anthropic', 30)).toEqual({
+      available: true,
+      windowStart: '2026-11-24',
+      windowEnd: '2026-12-23',
+      nextWindowAt: new Date(2026, 11, 24).getTime(),
+      models: [{ model: 'opus', tokens: 500 }],
+    });
+  });
+
   it('keeps one ledger per account', async () => {
     owner.dir = path.join(dir, 'owner-a');
     currentProviderPartyUsageStore().record({ kind: 'local' }, { kind: 'pi', providerId: 'anthropic', memberKey: 'local', samples: [sample('m', 1, 1)] });
