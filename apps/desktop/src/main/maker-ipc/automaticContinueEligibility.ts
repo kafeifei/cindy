@@ -72,7 +72,7 @@ export function createAutomaticContinueEligibility(deps: {
     const owner = deps.ownerEpoch();
     if (deps.isPaused(sessionId)) return false;
     const row = await deps.readSession(sessionId);
-    if (!row || (!context && (row.orcaRole === 'worker' || !!parseOrcaRemoteLead(row.orcaRemoteLead)))) return false;
+    if (!row || (!context && (row.status !== 'active' || row.orcaRole === 'worker' || !!parseOrcaRemoteLead(row.orcaRemoteLead)))) return false;
     const ownsQuota = () => !!row.agentDeviceId && !row.remoteHostId
       && (!context || context.kind === 'before-send' || (context.kind === 'failure' && context.token !== undefined))
       && (deps.ownsScheduledQuotaInput?.(sessionId, context?.kind === 'before-send' ? context.clientId : undefined) ?? false);

@@ -1727,7 +1727,7 @@ import {
   type AccountUsageLimit,
 } from '../usage/accountUsageLimit.js';
 import { parseGeminiInputRateLimit } from '@cindy/maker-shared/error-redaction';
-import { UsageLimitAutoResume } from './usageLimitAutoResume.js';
+import { UsageLimitAutoResume, isUsageLimitWaitRowCurrent, usageLimitSavedRoute } from './usageLimitAutoResume.js';
 import { createUsageLimitRecoveryStore, USAGE_LIMIT_WAITS_FILENAME, type SavedUsageLimitWait } from './usageLimitRecoveryStore.js';
 import {
   NETWORK_RECOVERY_MAX_WAIT_MS,
@@ -2463,14 +2463,9 @@ const usageLimitRecoveryStore = createUsageLimitRecoveryStore({
 const savedUsageLimitWaits = new Map<string, { token: number; record: SavedUsageLimitWait }>();
 let usageLimitRecoverySuspended = false;
 
-function usageLimitSavedRoute(row: Awaited<ReturnType<typeof getSessionRowSnapshot>>): string {
-  return JSON.stringify([row?.agentKind, row?.providerId, row?.model, row?.agentDeviceId, row?.remoteHostId]);
-}
-
 async function isSavedUsageLimitWaitValid(record: SavedUsageLimitWait): Promise<boolean> {
   const row = await getSessionRowSnapshot(record.sessionId);
-  if (!row || row.status !== 'active' || (row.clearedAt ?? 0) >= record.savedAt ||
-    (row.userSendAt ?? 0) > record.savedAt || usageLimitSavedRoute(row) !== record.route) return false;
+  if (!isUsageLimitWaitRowCurrent(row, record)) return false;
   const origin = record.item.origin;
   if (origin?.kind === 'scheduler' && !isIndependentSchedulerOrigin(origin)) {
     const [schedule] = await getDbClient().drizzle.select({ status: schedules.status, targetSessionId: schedules.targetSessionId })
@@ -2666,6 +2661,8 @@ const usageLimitAutoResume = new UsageLimitAutoResume({
     agentInputCoordinatorHolder?.armUsageLimitWait(sessionId, token, resumeAt) ?? false,
   isCurrent: (sessionId, token) =>
     !usageLimitRecoverySuspended && (agentInputCoordinatorHolder?.isUsageLimitWaitCurrent(sessionId, token) ?? false),
+  isLiveAcpWaitValid: async (sessionId, guard) =>
+    isUsageLimitWaitRowCurrent(await getSessionRowSnapshot(sessionId), guard),
   saveWait: async (sessionId, token, resumeAt, attempts, groupQuota) => {
     const scope = activeOwnerScopeKey();
     const snapshot = agentInputCoordinatorHolder?.snapshotUsageLimitRecovery(sessionId, token);
@@ -9534,6 +9531,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     cancelPendingRemoteStart: (sessionId) => {
       cancelCoveredStartupContinuation(sessionId);
       agentInputCoordinatorHolder?.cancelLiveQuotaRecovery(sessionId);
+      usageLimitAutoResume.noteUserAction(sessionId);
+      agentInputCoordinatorHolder?.cancelUsageLimitWait(sessionId);
       providerGroupService?.noteUserAction(sessionId);
       cancelPendingRemoteStart(sessionId);
     },
@@ -9544,6 +9543,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   }), sessionId => {
     cancelCoveredStartupContinuation(sessionId);
     agentInputCoordinatorHolder?.cancelLiveQuotaRecovery(sessionId);
+    usageLimitAutoResume.noteUserAction(sessionId);
+    agentInputCoordinatorHolder?.cancelUsageLimitWait(sessionId);
     providerGroupService?.noteUserAction(sessionId);
   });
   disposePiPackagesChangedBroadcast?.();
@@ -14532,6 +14533,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   registerMakerSessionAgentSwitchHandler(makerSessionRegistry, agentSwitchDeps, (event, sessionId) => {
     if (!isDeviceLinkInvoke()) assertTrustedAppRendererEvent(event as Parameters<typeof assertTrustedAppRendererEvent>[0]);
     agentInputCoordinatorHolder?.cancelLiveQuotaRecovery(sessionId);
+    usageLimitAutoResume.noteUserAction(sessionId);
+    agentInputCoordinatorHolder?.cancelUsageLimitWait(sessionId);
     providerGroupService?.noteUserAction(sessionId);
   });
 
@@ -26631,7 +26634,20 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     onUsageLimitedTurnError: (sessionId, signals, item, candidateToken, providerGroupOnly) => {
       if (inputCoordinator.isDirectAcpLeadUsageLimitRecovery(sessionId, candidateToken)) {
         const resetAt = readStructuredUsageResetAt(signals);
-        if (resetAt !== null) void usageLimitAutoResume.onTurnError(sessionId, signals, candidateToken, { liveAcpResetAt: resetAt });
+        if (resetAt !== null) {
+          const savedAt = Date.now();
+          void (async () => {
+            const row = await getSessionRowSnapshot(sessionId);
+            if (!row || row.status !== 'active') {
+              inputCoordinator.cancelUsageLimitWait(sessionId, candidateToken);
+              return;
+            }
+            await usageLimitAutoResume.onTurnError(sessionId, signals, candidateToken, {
+              liveAcpResetAt: resetAt,
+              liveAcpGuard: { savedAt, route: usageLimitSavedRoute(row) },
+            });
+          })();
+        }
         return;
       }
       let schedulerPending: SchedulerAutoResumePending | undefined;
