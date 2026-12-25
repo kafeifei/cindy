@@ -12442,8 +12442,9 @@ async function retryRemotePendingMessage(sessionId: string, clientId: string, au
   if (!record || !delivery || delivery.checking || record.dispatching || record.accepted
       || !isRemoteOptimisticSendRegistered(sessionId, record)) return;
   const deadline = record.autoRecheckUntil;
-  record.autoRecheckUntil = undefined;
+  if (!automatic) record.autoRecheckUntil = undefined;
   if (delivery.state === 'failed' && !record.needsDeliveryProof) {
+    record.autoRecheckUntil = undefined;
     showRemoteQueueDelivery(sessionId, record);
     await pumpRemoteOptimisticSends(sessionId);
     return;
@@ -12455,9 +12456,16 @@ async function retryRemotePendingMessage(sessionId: string, clientId: string, au
     .catch(() => 'unknown' as const);
   if (record.localDelivery !== checking || !isRemoteOptimisticSendRegistered(sessionId, record) || record.accepted) return;
   if (!confirmation.isCurrent() || (evidence !== 'missing' && evidence !== 'retry-safe')) {
+    if (automatic && deadline !== undefined && Date.now() <= deadline && evidence !== 'occupied') {
+      record.autoRecheckUntil = deadline;
+      scheduleRemoteOptimisticRetry(sessionId, record);
+    } else {
+      record.autoRecheckUntil = undefined;
+    }
     showRemoteQueueDelivery(sessionId, record, { state: 'unconfirmed' });
     return;
   }
+  record.autoRecheckUntil = undefined;
   if (automatic && (!record.retrySafe || !deadline || Date.now() > deadline)) {
     showRemoteQueueDelivery(sessionId, record, { state: 'failed' });
     return;

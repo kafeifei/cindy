@@ -7831,6 +7831,65 @@ describe('makerChatStore text delta batching', () => {
     },
   );
 
+  it.each(['timeout', 'interrupted'] as const)(
+    'keeps the auto-recovery window when a retry check is %s before the host recovers', async mode => {
+      remoteProjectsStore.pinSessionOrigin('device-1', SESSION_ID);
+      const sent: AgentInputQueuedMessage[] = [];
+      let available = false;
+      let projectionAttempts = 0;
+      let interruptCheck: (() => void) | undefined;
+      deviceLinkInvoke.mockImplementation(async (_device, channel, args) => {
+        if (channel === 'maker:input:get-projection') {
+          projectionAttempts++;
+          if (!sent.length) return projection(SESSION_ID, { inputDeliveryVersion: 1 });
+          if (mode === 'interrupted' && projectionAttempts === 3) {
+            await new Promise<void>(resolve => { interruptCheck = resolve; });
+          }
+          if (!available) throw new Error('[DEVICE_LINK_INVOKE_TIMEOUT] projection unavailable');
+          return projection(SESSION_ID, {
+            inputDeliveryVersion: 1,
+            deliveryReceipts: [{ clientId: sent[0]!.clientId, state: 'unknown' }],
+            pendingQueue: [],
+          });
+        }
+        if (channel === 'local-db:messages:around-client-id') {
+          if (!available) throw new Error('[DEVICE_LINK_INVOKE_TIMEOUT] lookup unavailable');
+          throw new Error('[NOT_FOUND] missing');
+        }
+        if (channel !== 'maker:input:enqueue') throw new Error(channel);
+        const item = args[1] as AgentInputQueuedMessage;
+        sent.push(item);
+        if (sent.length === 1) throw new Error('[DEVICE_LINK_INVOKE_TIMEOUT] reply lost');
+        return projection(SESSION_ID, { pendingQueue: [item] });
+      });
+      await makerChatStore.sendMessage(SESSION_ID, 'first', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(1);
+      const clientId = sent[0]!.clientId;
+      expect(projectionAttempts).toBe(2);
+
+      if (mode === 'timeout') {
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(projectionAttempts).toBe(3);
+        expect(sent).toHaveLength(1);
+        available = true;
+        await vi.advanceTimersByTimeAsync(3_000);
+      } else {
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(interruptCheck).toBeDefined();
+        onPresenceChanged?.({ deviceId: 'device-1', online: false });
+        interruptCheck!();
+        await flushPromises();
+        available = true;
+        onPresenceChanged?.({ deviceId: 'device-1', online: true });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(sent.map(item => item.clientId)).toEqual([clientId, clientId]);
+      expect(sent[1]?.durableDelivery).toBe(true);
+      expect(makerChatStore.getSnapshot(SESSION_ID).pendingQueue[0]?.remoteDelivery).toBeUndefined();
+    },
+  );
+
   it('keeps an ambiguous input without repeating the write after reconnect', async () => {
     remoteProjectsStore.pinSessionOrigin('device-1', SESSION_ID);
     const enqueue = vi.fn(() => { throw new Error('[DEVICE_LINK_NOT_CONNECTED] reply lost'); });
