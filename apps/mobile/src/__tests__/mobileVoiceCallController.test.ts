@@ -388,6 +388,24 @@ describe('MobileVoiceCallController', () => {
     expect(h.controller.getSnapshot().phase).toBe('listening');
   });
 
+  it('fails after two hung microphone recovery starts instead of waiting forever', async () => {
+    const h = makeHarness();
+    await h.controller.start();
+    h.startAudioImpl.mockReturnValue(new Promise(() => {}));
+    h.getAudioCallbacks()!.onError(new Error('capture_stalled'));
+    await vi.advanceTimersByTimeAsync(60_099);
+    expect(h.startAudioImpl).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(h.startAudioImpl).toHaveBeenCalledTimes(3);
+    expect(h.controller.getSnapshot().phase).toBe('listening');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.startAudioImpl).toHaveBeenCalledTimes(3);
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: 'error', error: 'microphone' });
+    expect(h.invokes.filter(({ args }) => (args?.[0] as { op: string }).op === 'end')
+      .map(({ args }) => args?.[0])).toEqual([{ op: 'end', callId: 'call-1' }]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('respects a system interruption with no permission to resume capture', async () => {
     const h = makeHarness();
     await h.controller.start();
