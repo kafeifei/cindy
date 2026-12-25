@@ -434,7 +434,7 @@ export function createChatHistory(input: {
     if (!Array.isArray(messages)) throw new Error('CHAT_RESPONSE_INVALID');
     for (const message of messages) merge(room, state, message);
     const query = new URLSearchParams(key);
-    const ordered = query.get('after') !== null && query.get('before') === null
+    const ordered = query.get('after') !== null && query.get('before') === null && messages.every(m => isCursor(m.seq))
       ? [...messages].sort((a, b) => BigInt(a.seq) < BigInt(b.seq) ? -1 : BigInt(a.seq) > BigInt(b.seq) ? 1 : 0)
       : messages;
     const ids = ordered.map(m => m.id); state.pages[key] = ids;

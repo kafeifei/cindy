@@ -399,7 +399,7 @@ describe('durable chat history', () => {
     await cache.snapshot('room');
     f.api.mockResolvedValueOnce(['204', '203', '201'].map(id => f.message(id)));
     await cache.page('room', query);
-    f.disk.get('room')!.pages[query.toString()]!.reverse();
+    f.disk.get('room')!.pages[query.toString()] = ['204', '203', '201'];
     const reopened = f.open();
     await reopened.receive('room', { cursor: '11', changes: [{ type: 'message.created', data: { message: f.message('202') } }] }, '10');
     expect((await reopened.page('room', query)).map(m => m.id)).toEqual(['201', '202', '203']);
