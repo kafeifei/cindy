@@ -1,0 +1,305 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MODEL_REQUEST_CONTROL } from '@cindy/maker-core';
+import type { InstalledGhost } from '../../../shared/ghost.js';
+import type { RuntimePluginSettings } from '../../../shared/pluginRuntime.js';
+import { createRuntimePluginControl } from '../../cindy-brain/runtimeControl.js';
+import { GhostSubscriptionGateway } from '../../cindy-brain/subscriptionGateway.js';
+import { clearAllSessionRuntimeAxes } from '../../maker-host/session-effort-store.js';
+import { clearAllSessionProviders } from '../../maker-host/session-provider-store.js';
+import { createPendingAgentSwitchRegistry } from '../sessionAgentSwitchHandler.js';
+import { clearAllSessionRuntimeControlStates } from '../sessionRuntimeControl.js';
+import { createReadSessionRuntimeProfiles } from '../sessionRuntimeSelectionLanding.js';
+import { createPrepareTaskRuntimePluginTurn } from '../runtimePluginTaskBindings.js';
+import { createModelRequestPayloadRunner } from '../runtimeModelRequestCore.js';
+
+const dbLimit = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
+const pluginSettings = vi.hoisted(() => ({ current: undefined as RuntimePluginSettings | undefined }));
+vi.mock('../../localDb/client/current.js', () => ({
+  getDbClient: () => ({
+    drizzle: {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: dbLimit,
+          }),
+        }),
+      }),
+    },
+  }),
+}));
+vi.mock('../../maker-host/runtime-plugin-settings.js', () => ({
+  readRuntimePluginSettings: () => pluginSettings.current,
+  readTaskRuntimePluginSettings: () => undefined,
+  hasCompanionPayloadPlugins: () => false,
+  readCompanionPayloadGrants: () => ({}),
+  setCompanionPayloadPlugin: vi.fn(),
+  writeRuntimePluginSettings: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearAllSessionRuntimeControlStates();
+  clearAllSessionProviders();
+  clearAllSessionRuntimeAxes();
+  pluginSettings.current = undefined;
+  dbLimit.mockReset();
+  dbLimit.mockResolvedValue([]);
+});
+
+const meta = {
+  id: 's1',
+  agentKind: 'pi' as const,
+  model: 'm',
+  providerId: 'p',
+  effort: null,
+  fastMode: false,
+};
+
+function preparePiTurn(options: {
+  settings: RuntimePluginSettings;
+  screen: Parameters<typeof createRuntimePluginControl>[0]['screen'];
+  now: () => number;
+}) {
+  pluginSettings.current = options.settings;
+  const pending = createPendingAgentSwitchRegistry();
+  const log = { info: vi.fn() };
+  const control = createRuntimePluginControl({
+    readSettings: () => pluginSettings.current,
+    readTaskSettings: () => undefined,
+    captureOwner: () => () => true,
+    now: options.now,
+    screen: options.screen,
+  });
+  const readSessionRuntimeProfiles = createReadSessionRuntimeProfiles({
+    maker: {
+      getSessionMeta: async () => meta as never,
+      getSession: () => undefined,
+    },
+    agentSwitchPending: pending,
+    log: { debug: vi.fn() } as never,
+  });
+  const prepare = createPrepareTaskRuntimePluginTurn({
+    maker: { getSession: () => undefined },
+    runtimePluginControl: control,
+    readSessionRuntimeProfiles,
+    readPendingSelection: sessionId => pending.get(sessionId),
+    isPluginModelRouteAvailableNow: async () => true,
+    applyRoute: vi.fn(),
+    log: log as never,
+  });
+  return { prepare, log };
+}
+
+function syntheticHistory(secret: string) {
+  const messages: Array<Record<string, unknown>> = [{ role: 'user', content: 'start' }];
+  for (let i = 0; i < 48; i += 1) {
+    messages.push({ role: 'assistant', content: `call ${i}` });
+    messages.push({
+      role: 'tool',
+      tool_call_id: `call-${i}`,
+      content: `${secret}-${i}-private/path-${'x'.repeat(2_000)}`,
+    });
+  }
+  messages.push({ role: 'user', content: 'latest' });
+  return { model: 'm', messages };
+}
+
+const foldRequest = (request: Record<string, unknown>) => ({
+  ...request,
+  messages: [
+    { role: 'user', content: 'start' },
+    { role: 'user', content: '[folded]' },
+    { role: 'user', content: 'latest' },
+  ],
+});
+
+const diagnosticCalls = (log: { info: ReturnType<typeof vi.fn> }) =>
+  log.info.mock.calls.filter(([event]) => event === 'model request plugin diagnostic');
+
+describe('model request plugin diagnostics', () => {
+  it('distinguishes long-turn optimization budget exhaustion from transformed requests', async () => {
+    let clock = 0;
+    const settings: RuntimePluginSettings = {
+      'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'skip-optimization' }],
+    };
+    const rawRequest = syntheticHistory('SECRET_TOOL_OUTPUT');
+    const screen = vi.fn(async (point, data) => {
+      clock += 280;
+      if (point === 'will-model-request' && 'phase' in data && data.phase === 'payload') {
+        return {
+          action: 'transform' as const,
+          ghostId: 'fold-plugin',
+          ghostName: 'Fold',
+          request: foldRequest(data.request as Record<string, unknown>),
+        };
+      }
+      return { action: 'allow' as const };
+    });
+    const { prepare, log } = preparePiTurn({ settings, screen, now: () => clock });
+    const prepared = await prepare('s1', 'start');
+    const control = (prepared as { options: Record<symbol, unknown> }).options[MODEL_REQUEST_CONTROL] as
+      (input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+    let degradedAt = -1;
+    for (let index = 0; index < 50; index += 1) {
+      log.info.mockClear();
+      const result = await control({ phase: 'payload', providerId: 'p', model: 'm', request: rawRequest });
+      if (result.degraded === true) {
+        degradedAt = index;
+        break;
+      }
+      expect(result.request).toEqual(foldRequest(rawRequest));
+      expect(log.info).toHaveBeenCalledWith('runtime plugin changed model request', {
+        sessionId: 's1',
+        pluginId: 'fold-plugin',
+        phase: 'payload',
+      });
+      clock += 3_000;
+    }
+
+    expect(degradedAt).toBeGreaterThanOrEqual(30);
+    expect(log.info).toHaveBeenCalledWith('model request plugin diagnostic', {
+      stage: 'payload',
+      reason: 'optimization-budget',
+    });
+    expect(diagnosticCalls(log)).toHaveLength(1);
+    expect(log.info.mock.calls.filter(([event]) => event !== 'model request plugin diagnostic')).toEqual([]);
+    expect(Object.keys(diagnosticCalls(log)[0]![1] as Record<string, unknown>)).toEqual(['stage', 'reason']);
+    const serialized = JSON.stringify(diagnosticCalls(log));
+    expect(serialized).not.toContain('s1');
+    expect(serialized).not.toContain('fold-plugin');
+    expect(serialized).not.toContain('SECRET_TOOL_OUTPUT');
+    expect(serialized).not.toContain('private/path');
+  });
+
+  it.each<{
+    label: string;
+    screen: Parameters<typeof createRuntimePluginControl>[0]['screen'];
+    input: Record<string, unknown>;
+    expected: { request?: boolean; degraded?: boolean };
+    reason: 'plugin-unchanged' | 'transform-rejected' | 'request-too-large';
+  }>([
+    {
+      label: 'the plugin leaves the request unchanged',
+      screen: async () => ({ action: 'allow' as const }),
+      input: {},
+      expected: { request: true },
+      reason: 'plugin-unchanged',
+    },
+    {
+      label: 'the plugin returns an invalid request shape',
+      screen: async () => ({
+        action: 'transform' as const,
+        ghostId: 'fold-plugin',
+        ghostName: 'Fold',
+        request: { model: 'm', messages: 'invalid' },
+      }),
+      input: {},
+      expected: { degraded: true },
+      reason: 'transform-rejected',
+    },
+    {
+      label: 'the bridge reports a request that is too large to transport',
+      screen: async () => ({ action: 'allow' as const }),
+      input: { failure: 'request-too-large' },
+      expected: { degraded: true },
+      reason: 'request-too-large',
+    },
+  ])('records a fixed reason when $label', async ({ screen, input, expected, reason }) => {
+    const settings: RuntimePluginSettings = {
+      'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'skip-optimization' }],
+    };
+    const rawRequest = syntheticHistory('SECRET_TOOL_OUTPUT');
+    const { prepare, log } = preparePiTurn({ settings, screen, now: () => 0 });
+    const prepared = await prepare('s1', 'start');
+    const control = (prepared as { options: Record<symbol, unknown> }).options[MODEL_REQUEST_CONTROL] as
+      (input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+    const result = await control({ phase: 'payload', providerId: 'p', model: 'm', request: rawRequest, ...input });
+
+    if (expected.request) expect(result.request).toBe(rawRequest);
+    else expect(result.degraded).toBe(true);
+    expect(log.info.mock.calls.filter(([event]) => event !== 'model request plugin diagnostic')).toEqual([]);
+    expect(log.info).toHaveBeenCalledWith('model request plugin diagnostic', { stage: 'payload', reason });
+    expect(diagnosticCalls(log)).toHaveLength(1);
+    expect(Object.keys(diagnosticCalls(log)[0]![1] as Record<string, unknown>)).toEqual(['stage', 'reason']);
+    const serialized = JSON.stringify(diagnosticCalls(log));
+    expect(serialized).not.toContain('s1');
+    expect(serialized).not.toContain('fold-plugin');
+    expect(serialized).not.toContain('SECRET_TOOL_OUTPUT');
+    expect(serialized).not.toContain('private/path');
+    expect(serialized).not.toContain('Invalid request');
+  });
+
+  it('keeps existing fused warnings and adds a controlled payload diagnostic', async () => {
+    vi.useFakeTimers();
+    const provider = {
+      manifest: {
+        schemaVersion: 2,
+        id: 'fold-plugin',
+        name: 'Fold',
+        version: '1.0.0',
+        kind: 'chip',
+        entry: 'main.js',
+        subscribe: { hooks: ['will-model-request'] },
+      },
+      dir: '/fixture/fold-plugin',
+      enabled: true,
+      approval: { state: 'approved', revision: 'installed-v1' },
+    } as InstalledGhost;
+    const running = new Set(['fold-plugin']);
+    const sent: unknown[] = [];
+    const log = { warn: vi.fn(), info: vi.fn() };
+    const gateway = new GhostSubscriptionGateway({
+      listGhosts: () => [provider],
+      isRunning: id => running.has(id),
+      wake: vi.fn(async () => {}),
+      sendToGhost: (_ghostId, payload) => { sent.push(payload); },
+      now: () => 1_000,
+      newHookId: () => `hook-${sent.length + 1}`,
+      log,
+    });
+    const settings: RuntimePluginSettings = {
+      'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'skip-optimization' }],
+    };
+    const control = createRuntimePluginControl({
+      readSettings: () => settings,
+      captureOwner: () => () => true,
+      now: () => 0,
+      screen: (...args) => gateway.screenControlPoint(...args),
+    });
+    const diagnose = vi.fn();
+    const runner = createModelRequestPayloadRunner({
+      control: () => control,
+      readSettings: () => settings,
+      diagnose,
+    });
+    const run = () => runner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+    });
+
+    for (let index = 0; index < 3; index += 1) {
+      const pending = run();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await pending).toEqual({ kind: 'degraded' });
+    }
+    expect(await run()).toEqual({ kind: 'degraded' });
+    expect(sent).toHaveLength(3);
+    expect(log.warn.mock.calls.map(([event]) => event)).toEqual([
+      'ghost control point failed',
+      'control point unanswered',
+      'ghost control point failed',
+      'control point unanswered',
+      'ghost control point failed',
+      'ghost control points fused; failures follow user policy',
+      'control point unanswered',
+      'control point unanswered',
+    ]);
+    expect(log.warn.mock.calls.filter(([event]) => event === 'control point unanswered').at(-1))
+      .toEqual(['control point unanswered', expect.objectContaining({ why: 'fused' })]);
+    expect(diagnose.mock.calls).toEqual(Array.from({ length: 4 }, () => ['payload', 'optimization-skipped']));
+  });
+});

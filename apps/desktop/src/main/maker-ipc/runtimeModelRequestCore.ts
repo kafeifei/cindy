@@ -73,11 +73,21 @@ export type ModelRequestPayloadRunResult =
   | { kind: 'skip'; reason: string; failure: boolean; pluginId: string }
   | { kind: 'block'; reason: string; failure: boolean; pluginId: string };
 
+export type ModelRequestDiagnosticReason =
+  | 'optimization-budget'
+  | 'optimization-skipped'
+  | 'transform-rejected'
+  | 'plugin-error'
+  | 'request-too-large'
+  | 'plugin-unchanged'
+  | 'selection-changed';
+
 export interface ModelRequestPayloadRunnerDeps {
   control(): ReturnType<typeof createRuntimePluginControl>;
   readSettings(sessionId: string): RuntimePluginSettings | undefined;
   readTaskSettings?(sessionId: string): RuntimePluginSettings | undefined;
   changed?(sessionId: string, pluginId: string, phase: string): void;
+  diagnose?(stage: 'payload', reason: ModelRequestDiagnosticReason): void;
   retention?: ToolResultRetention;
   rootDir?: string;
   readOwnerId?: () => string;
@@ -329,23 +339,38 @@ export function createModelRequestPayloadRunner(deps: ModelRequestPayloadRunnerD
       },
     );
 
-    if (!pending) return { kind: 'unchanged' };
+    if (!pending) {
+      deps.diagnose?.('payload', 'selection-changed');
+      return { kind: 'unchanged' };
+    }
 
     let finalData: GhostModelPayloadPointData;
     try {
       finalData = await pending;
     } catch (error) {
-      if (isModelRequestSelectionChanged(error)) return { kind: 'unchanged' };
+      if (isModelRequestSelectionChanged(error)) {
+        deps.diagnose?.('payload', 'selection-changed');
+        return { kind: 'unchanged' };
+      }
       if (error instanceof RuntimePluginControlError) {
-        if (error.action === 'skip-optimization') return { kind: 'degraded' };
+        if (error.action === 'skip-optimization') {
+          deps.diagnose?.('payload', error.diagnostic ?? 'optimization-skipped');
+          return { kind: 'degraded' };
+        }
         if (error.action === 'skip') return { kind: 'skip', reason: error.reason || 'Plugin skipped model request', failure: error.failure, pluginId: error.pluginId };
         if (error.action === 'block') return { kind: 'block', reason: error.reason || 'Plugin blocked model request', failure: error.failure, pluginId: error.pluginId };
       }
-      if (skipOptimization) return { kind: 'degraded' };
+      if (skipOptimization) {
+        deps.diagnose?.('payload', 'plugin-error');
+        return { kind: 'degraded' };
+      }
       throw error;
     }
 
-    if (finalData === initialData || !finalData.request) return { kind: 'unchanged' };
+    if (finalData === initialData || !finalData.request) {
+      deps.diagnose?.('payload', 'plugin-unchanged');
+      return { kind: 'unchanged' };
+    }
 
     const outRequest = localKeptTexts
       ? (rehydrateModelRequestPayload(finalData.request, (token) => localKeptTexts!.get(token)) as Record<string, unknown>)

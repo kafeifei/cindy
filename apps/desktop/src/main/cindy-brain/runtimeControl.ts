@@ -58,15 +58,30 @@ function createWaitBudget(limitMs: number, now: () => number, refillPerMs = 0) {
 }
 type WaitBudget = ReturnType<typeof createWaitBudget>;
 
+export type RuntimePluginOptimizationDiagnostic =
+  | 'optimization-budget'
+  | 'optimization-skipped'
+  | 'transform-rejected'
+  | 'plugin-error'
+  | 'request-too-large';
+
 export class RuntimePluginControlError extends Error {
   constructor(
     readonly action: Exclude<GhostControlPointFailureAction, 'allow'> | GhostOptimizingFailureAction,
     readonly pluginId: string,
     readonly failure: boolean,
     readonly reason = '',
+    readonly diagnostic?: RuntimePluginOptimizationDiagnostic,
   ) {
     super(`Runtime plugin ${action}: ${pluginId}`);
     this.name = 'RuntimePluginControlError';
+  }
+}
+
+class RuntimePluginWaitBudgetError extends Error {
+  constructor() {
+    super('Runtime plugin wait budget exhausted');
+    this.name = 'RuntimePluginWaitBudgetError';
   }
 }
 
@@ -152,7 +167,7 @@ export function createRuntimePluginControl(deps: {
       return (async () => {
         assertCurrent();
         if (optimizationOnly && turnBudget.remaining() < (requestBudget?.remaining() ?? GHOST_CONTROL_POINTS[point].timeoutMs)) {
-          throw new RuntimePluginControlError('skip-optimization', targets[0].pluginId, true);
+          throw new RuntimePluginControlError('skip-optimization', targets[0].pluginId, true, '', 'optimization-budget');
         }
         let data = await readData();
         let beforeScoped: Data | undefined;
@@ -169,7 +184,7 @@ export function createRuntimePluginControl(deps: {
           if (inputError) throw inputError;
           const budgets = requestBudget ? [turnBudget, requestBudget] : [turnBudget];
           const timeoutMs = Math.min(GHOST_CONTROL_POINTS[point].timeoutMs, ...budgets.map(budget => budget.remaining()));
-          if (timeoutMs <= 0) throw new Error('Runtime plugin wait budget exhausted');
+          if (timeoutMs <= 0) throw new RuntimePluginWaitBudgetError();
           const release = budgets.map(budget => budget.start());
           try {
             return await deps.screen(point, data, target, timeoutMs);
@@ -177,6 +192,7 @@ export function createRuntimePluginControl(deps: {
         };
         const applyResult = async (target: RuntimePluginDispatchTarget, answer: { result?: RuntimePluginControlResult; error?: unknown }) => {
           let decisionCurrent: (() => boolean) | undefined;
+          let applying = false;
           try {
             if ('error' in answer) throw answer.error;
             const result = answer.result!;
@@ -196,7 +212,8 @@ export function createRuntimePluginControl(deps: {
               if (target.payloadScope) return;
               const action = result.action !== 'skip-optimization' && !taskPicked.has(target.pluginId)
                 ? 'skip-optimization' : result.action;
-              throw new RuntimePluginControlError(action, target.pluginId, result.failure, result.reason);
+              throw new RuntimePluginControlError(action, target.pluginId, result.failure, result.reason,
+                action === 'skip-optimization' ? 'optimization-skipped' : undefined);
             }
             if (target.payloadScope && result.action === 'transform'
               && 'request' in data && result.request?.model !== data.request?.model) return;
@@ -205,6 +222,7 @@ export function createRuntimePluginControl(deps: {
               ? { ...result, tool: withoutDecision(result.tool) }
               : result;
             let adopted = false;
+            applying = true;
             const next = await apply(applied, data, assertResultCurrent, () => { adopted = true; });
             assertResultCurrent();
             if (next && target.payloadScope && result.action === 'transform') {
@@ -222,8 +240,13 @@ export function createRuntimePluginControl(deps: {
               throw error;
             }
             deps.onHostFailure?.();
+            const diagnostic: RuntimePluginOptimizationDiagnostic = inputError !== undefined && error === inputError
+              ? 'request-too-large'
+              : error instanceof RuntimePluginWaitBudgetError
+                ? 'optimization-budget'
+                : applying ? 'transform-rejected' : 'plugin-error';
             if (target.onFailure !== 'allow') {
-              throw new RuntimePluginControlError(target.onFailure, target.pluginId, true);
+              throw new RuntimePluginControlError(target.onFailure, target.pluginId, true, '', diagnostic);
             }
           }
         };
