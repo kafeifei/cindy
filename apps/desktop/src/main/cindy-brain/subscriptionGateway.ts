@@ -47,7 +47,7 @@ import { isGhostOwnerScopeUsable, type GhostOwnerScope } from './ghostOwnerScope
 import { getDbClient } from '../localDb/client/current.js';
 import * as localDbSchema from '../localDb/schema.js';
 import { findInstalledGhostByInstanceId, installedGhostStoragePart } from '../../shared/pluginIdentity.js';
-import { RUNTIME_PLUGIN_RESULT_CURRENT, type RuntimePluginControlResult, type RuntimePluginDispatchTarget, type PayloadPluginScope, type NewTaskPluginScope } from './runtimeControl.js';
+import { markRuntimePluginResultLogged, RUNTIME_PLUGIN_RESULT_CURRENT, type RuntimePluginControlResult, type RuntimePluginDispatchTarget, type PayloadPluginScope, type NewTaskPluginScope } from './runtimeControl.js';
 
 const BLOCK_REASON_MAX_CHARS = 200;
 
@@ -566,10 +566,10 @@ export class GhostSubscriptionGateway {
       ? this.deps.findGhostForDelivery(target.pluginId)
       : findInstalledGhostByInstanceId(this.deps.listGhosts(), target.pluginId);
     const ghost = findTarget();
-    const failed = (ghostId: string, ghostName: string, why: string): GhostRuntimeControlPointResult => {
+    const failed = (ghostId: string, ghostName: string, why: string): RuntimePluginControlResult => {
       this.deps.onControlPointFailure?.('rejected');
       this.deps.log?.warn('control point unanswered', { ghostId, point, onFailure: target.onFailure, why });
-      if (target.onFailure === 'allow') return { action: 'allow' };
+      if (target.onFailure === 'allow') return markRuntimePluginResultLogged({ action: 'allow' });
       return { action: target.onFailure, ghostId, ghostName, reason: '', failure: true };
     };
     if (!ghost || !ghostControlPointActive(ghost, point)) {

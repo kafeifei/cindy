@@ -23,7 +23,16 @@ export type RuntimePluginDispatchTarget = RuntimePluginTarget & {
 type RuntimeControlPoint = Exclude<RuntimePluginPoint, 'system-prompt'>;
 
 export const RUNTIME_PLUGIN_RESULT_CURRENT = Symbol('runtime-plugin-result-current');
-export type RuntimePluginControlResult = GhostRuntimeControlPointResult & { [RUNTIME_PLUGIN_RESULT_CURRENT]?: () => boolean };
+export const RUNTIME_PLUGIN_RESULT_LOGGED = Symbol('runtime-plugin-result-logged');
+export type RuntimePluginControlResult = GhostRuntimeControlPointResult & {
+  [RUNTIME_PLUGIN_RESULT_CURRENT]?: () => boolean;
+  [RUNTIME_PLUGIN_RESULT_LOGGED]?: true;
+};
+
+export function markRuntimePluginResultLogged<T extends GhostRuntimeControlPointResult>(result: T): T {
+  Object.defineProperty(result, RUNTIME_PLUGIN_RESULT_LOGGED, { value: true });
+  return result;
+}
 
 function withoutDecision<T extends { decision?: 'deny' | 'ask'; reason?: string }>(verdict: T): Omit<T, 'decision' | 'reason'> {
   const copy: Record<string, unknown> = { ...verdict };
@@ -61,8 +70,9 @@ type WaitBudget = ReturnType<typeof createWaitBudget>;
 export type RuntimePluginOptimizationDiagnostic =
   | 'optimization-budget'
   | 'transform-rejected'
-  | 'plugin-error'
-  | 'request-too-large';
+  | 'request-too-large'
+  | 'plugin-unchanged'
+  | 'selection-changed';
 
 export class RuntimePluginControlError extends Error {
   constructor(
@@ -81,6 +91,13 @@ class RuntimePluginWaitBudgetError extends Error {
   constructor() {
     super('Runtime plugin wait budget exhausted');
     this.name = 'RuntimePluginWaitBudgetError';
+  }
+}
+
+class RuntimePluginApprovalChangedError extends Error {
+  constructor() {
+    super('Runtime plugin approval changed');
+    this.name = 'RuntimePluginApprovalChangedError';
   }
 }
 
@@ -129,6 +146,7 @@ export function createRuntimePluginControl(deps: {
         independentTurnBudget?: boolean;
         companionPayloadTargets?: readonly CompanionPayloadTarget[];
         onCompanionRewrite?(isCurrent: () => Promise<boolean>): void;
+        onDiagnostic?(reason: RuntimePluginOptimizationDiagnostic): void;
       },
     ): Promise<Data> | undefined {
       const taskOnly = point === 'will-model-request' && scope?.taskSelectionOnly === true;
@@ -169,6 +187,13 @@ export function createRuntimePluginControl(deps: {
           throw new RuntimePluginControlError('skip-optimization', targets[0].pluginId, true, '', 'optimization-budget');
         }
         let data = await readData();
+        const initialData = data;
+        let silentDiagnostic: RuntimePluginOptimizationDiagnostic | undefined;
+        const noteSilentDiagnostic = (reason: RuntimePluginOptimizationDiagnostic) => {
+          if (!silentDiagnostic || (silentDiagnostic === 'plugin-unchanged' && reason !== 'plugin-unchanged')) {
+            silentDiagnostic = reason;
+          }
+        };
         let beforeScoped: Data | undefined;
         const scopedTransforms: Array<{ scope: PayloadPluginScope; installationCurrent?: () => boolean }> = [];
         const appliedControls = new Map<string, () => boolean>();
@@ -202,7 +227,7 @@ export function createRuntimePluginControl(deps: {
                 if (point === 'will-tool-call' || point === 'did-tool-result') {
                   throw new RuntimePluginControlError('block', target.pluginId, true, 'selection-changed');
                 }
-                throw new Error('Runtime plugin approval changed');
+                throw new RuntimePluginApprovalChangedError();
               }
             };
             assertResultCurrent();
@@ -214,7 +239,10 @@ export function createRuntimePluginControl(deps: {
               throw new RuntimePluginControlError(action, target.pluginId, result.failure, result.reason);
             }
             if (target.payloadScope && result.action === 'transform'
-              && 'request' in data && result.request?.model !== data.request?.model) return;
+              && 'request' in data && result.request?.model !== data.request?.model) {
+              noteSilentDiagnostic('transform-rejected');
+              return;
+            }
             const ownChoice = taskPicked.has(target.pluginId);
             const applied = result.action === 'tool' && !ownChoice && result.tool
               ? { ...result, tool: withoutDecision(result.tool) }
@@ -222,12 +250,20 @@ export function createRuntimePluginControl(deps: {
             let adopted = false;
             applying = true;
             const next = await apply(applied, data, assertResultCurrent, () => { adopted = true; });
+            applying = false;
             assertResultCurrent();
             if (next && target.payloadScope && result.action === 'transform') {
               scopedTransforms.push({ scope: target.payloadScope, installationCurrent: current });
             }
             if (deps.onApplied && (adopted || (next !== undefined && next !== data))) {
               (target.payloadScope ? appliedScopedControls : appliedControls).set(target.pluginId, decisionCurrent);
+            }
+            if (next === undefined || next === data) {
+              if (result.action === 'transform') {
+                noteSilentDiagnostic('transform-rejected');
+              } else if (result.action === 'allow' && !result[RUNTIME_PLUGIN_RESULT_LOGGED]) {
+                noteSilentDiagnostic('plugin-unchanged');
+              }
             }
             data = next ?? data;
           } catch (error) {
@@ -238,14 +274,17 @@ export function createRuntimePluginControl(deps: {
               throw error;
             }
             deps.onHostFailure?.();
-            const diagnostic: RuntimePluginOptimizationDiagnostic = inputError !== undefined && error === inputError
+            const diagnostic: RuntimePluginOptimizationDiagnostic | undefined = inputError !== undefined && error === inputError
               ? 'request-too-large'
               : error instanceof RuntimePluginWaitBudgetError
                 ? 'optimization-budget'
-                : applying ? 'transform-rejected' : 'plugin-error';
+                : error instanceof RuntimePluginApprovalChangedError
+                  ? 'selection-changed'
+                  : applying ? 'transform-rejected' : undefined;
             if (target.onFailure !== 'allow') {
               throw new RuntimePluginControlError(target.onFailure, target.pluginId, true, '', diagnostic);
             }
+            if (diagnostic) noteSilentDiagnostic(diagnostic);
           }
         };
         if (point === 'will-compose-context' || point === 'will-search-memory') {
@@ -283,6 +322,7 @@ export function createRuntimePluginControl(deps: {
           };
           if (!await isCurrent()) {
             data = beforeScoped ?? data;
+            noteSilentDiagnostic('selection-changed');
           } else {
             const noteScopedApplied = () => {
               for (const [pluginId, current] of appliedScopedControls) noteApplied(pluginId, current);
@@ -301,6 +341,9 @@ export function createRuntimePluginControl(deps: {
         }
         for (const [pluginId, current] of appliedControls) {
           noteApplied(pluginId, current);
+        }
+        if (data === initialData && silentDiagnostic) {
+          scope?.onDiagnostic?.(silentDiagnostic);
         }
         return data;
       })();

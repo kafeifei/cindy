@@ -20,7 +20,7 @@ import {
   type RuntimePluginSettings,
 } from '../../shared/pluginRuntime.js';
 import { activeOwnerScopeKey } from '../appSessionState.js';
-import { RuntimePluginControlError, type createRuntimePluginControl, type CompanionPayloadTarget } from '../cindy-brain/runtimeControl.js';
+import { RuntimePluginControlError, type createRuntimePluginControl, type CompanionPayloadTarget, type RuntimePluginOptimizationDiagnostic } from '../cindy-brain/runtimeControl.js';
 import {
   defaultRetentionRoot,
   getToolResultRetention,
@@ -73,13 +73,7 @@ export type ModelRequestPayloadRunResult =
   | { kind: 'skip'; reason: string; failure: boolean; pluginId: string }
   | { kind: 'block'; reason: string; failure: boolean; pluginId: string };
 
-export type ModelRequestDiagnosticReason =
-  | 'optimization-budget'
-  | 'transform-rejected'
-  | 'plugin-error'
-  | 'request-too-large'
-  | 'plugin-unchanged'
-  | 'selection-changed';
+export type ModelRequestDiagnosticReason = RuntimePluginOptimizationDiagnostic;
 
 export interface ModelRequestPayloadRunnerDeps {
   control(): ReturnType<typeof createRuntimePluginControl>;
@@ -335,6 +329,7 @@ export function createModelRequestPayloadRunner(deps: ModelRequestPayloadRunnerD
             throw error;
           }
         })),
+        onDiagnostic: deps.diagnose ? (reason) => deps.diagnose!('payload', reason) : undefined,
       },
     );
 
@@ -360,10 +355,7 @@ export function createModelRequestPayloadRunner(deps: ModelRequestPayloadRunnerD
       throw error;
     }
 
-    if (finalData === initialData || !finalData.request) {
-      deps.diagnose?.('payload', 'plugin-unchanged');
-      return { kind: 'unchanged' };
-    }
+    if (finalData === initialData || !finalData.request) return { kind: 'unchanged' };
 
     const outRequest = localKeptTexts
       ? (rehydrateModelRequestPayload(finalData.request, (token) => localKeptTexts!.get(token)) as Record<string, unknown>)

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MODEL_REQUEST_CONTROL } from '@cindy/maker-core';
 import type { InstalledGhost } from '../../../shared/ghost.js';
 import type { RuntimePluginSettings } from '../../../shared/pluginRuntime.js';
-import { createRuntimePluginControl } from '../../cindy-brain/runtimeControl.js';
+import { createRuntimePluginControl, type CompanionPayloadTarget } from '../../cindy-brain/runtimeControl.js';
+import { createRuntimePluginHost } from '../../cindy-brain/runtimePluginHostCore.js';
 import { GhostSubscriptionGateway } from '../../cindy-brain/subscriptionGateway.js';
 import { clearAllSessionRuntimeAxes } from '../../maker-host/session-effort-store.js';
 import { clearAllSessionProviders } from '../../maker-host/session-provider-store.js';
@@ -33,6 +34,7 @@ vi.mock('../../maker-host/runtime-plugin-settings.js', () => ({
   hasCompanionPayloadPlugins: () => false,
   readCompanionPayloadGrants: () => ({}),
   setCompanionPayloadPlugin: vi.fn(),
+  setRuntimePluginDefaults: vi.fn(),
   writeRuntimePluginSettings: vi.fn(),
 }));
 
@@ -303,6 +305,240 @@ describe('model request plugin diagnostics', () => {
     expect(diagnose).not.toHaveBeenCalled();
   });
 
+  it('does not duplicate plugin-unchanged when an onFailure=allow or companion target times out', async () => {
+    vi.useFakeTimers();
+    const provider = {
+      manifest: {
+        schemaVersion: 2,
+        id: 'fold-plugin',
+        name: 'Fold',
+        version: '1.0.0',
+        kind: 'chip',
+        entry: 'main.js',
+        subscribe: { hooks: ['will-model-request'] },
+      },
+      dir: '/fixture/fold-plugin',
+      enabled: true,
+      approval: { state: 'approved', revision: 'installed-v1' },
+    } as InstalledGhost;
+    const sent: unknown[] = [];
+    const log = { warn: vi.fn(), info: vi.fn() };
+    const gateway = new GhostSubscriptionGateway({
+      listGhosts: () => [provider],
+      isRunning: () => true,
+      wake: vi.fn(async () => {}),
+      sendToGhost: (_ghostId, payload) => { sent.push(payload); },
+      now: () => 1_000,
+      newHookId: () => `hook-${sent.length + 1}`,
+      log,
+    });
+    const companionTarget: CompanionPayloadTarget = {
+      pluginId: 'fold-plugin',
+      onFailure: 'allow',
+      payloadScope: {
+        grant: 'g1',
+        isConversationCurrent: async () => true,
+        isGrantCurrent: () => true,
+      },
+    };
+    const control = createRuntimePluginControl({
+      readSettings: () => undefined,
+      captureOwner: () => () => true,
+      now: () => 0,
+      screen: (...args) => gateway.screenControlPoint(...args),
+    });
+    const diagnose = vi.fn();
+    const runner = createModelRequestPayloadRunner({
+      control: () => control,
+      readSettings: () => undefined,
+      diagnose,
+    });
+
+    const companionPending = runner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+      companionPayloadTargets: [companionTarget],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await companionPending).toEqual({ kind: 'unchanged' });
+    expect(log.warn.mock.calls.map(([event]) => event)).toEqual([
+      'ghost control point failed',
+      'control point unanswered',
+    ]);
+    expect(diagnose).not.toHaveBeenCalled();
+
+    log.warn.mockClear();
+    const allowSettings: RuntimePluginSettings = {
+      'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'allow' }],
+    };
+    const allowControl = createRuntimePluginControl({
+      readSettings: () => allowSettings,
+      captureOwner: () => () => true,
+      now: () => 0,
+      screen: (...args) => gateway.screenControlPoint(...args),
+    });
+    const allowRunner = createModelRequestPayloadRunner({
+      control: () => allowControl,
+      readSettings: () => allowSettings,
+      diagnose,
+    });
+    const allowPending = allowRunner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await allowPending).toEqual({ kind: 'unchanged' });
+    expect(log.warn.mock.calls.map(([event]) => event)).toEqual([
+      'ghost control point failed',
+      'control point unanswered',
+    ]);
+    expect(diagnose).not.toHaveBeenCalled();
+  });
+
+  it('does not duplicate plugin-unchanged when a companion target stops with skip or block, but records genuine allow', async () => {
+    const provider = {
+      manifest: {
+        schemaVersion: 2,
+        id: 'fold-plugin',
+        name: 'Fold',
+        version: '1.0.0',
+        kind: 'chip',
+        entry: 'main.js',
+        subscribe: { hooks: ['will-model-request'] },
+      },
+      dir: '/fixture/fold-plugin',
+      enabled: true,
+      approval: { state: 'approved', revision: 'installed-v1' },
+    } as InstalledGhost;
+    const sent: Array<{ hookId: string }> = [];
+    const log = { warn: vi.fn(), info: vi.fn() };
+    const gateway = new GhostSubscriptionGateway({
+      listGhosts: () => [provider],
+      isRunning: () => true,
+      wake: vi.fn(async () => {}),
+      sendToGhost: (_ghostId, payload) => {
+        if ('hookId' in payload && typeof payload.hookId === 'string') sent.push({ hookId: payload.hookId });
+      },
+      now: () => 1_000,
+      newHookId: () => `hook-${sent.length + 1}`,
+      log,
+    });
+    const companionTarget: CompanionPayloadTarget = {
+      pluginId: 'fold-plugin',
+      onFailure: 'allow',
+      payloadScope: {
+        grant: 'g1',
+        isConversationCurrent: async () => true,
+        isGrantCurrent: () => true,
+      },
+    };
+    const control = createRuntimePluginControl({
+      readSettings: () => undefined,
+      captureOwner: () => () => true,
+      now: () => 0,
+      screen: (...args) => gateway.screenControlPoint(...args),
+    });
+    const diagnose = vi.fn();
+    const runner = createModelRequestPayloadRunner({
+      control: () => control,
+      readSettings: () => undefined,
+      diagnose,
+    });
+
+    for (const action of ['skip', 'block'] as const) {
+      log.info.mockClear();
+      log.warn.mockClear();
+      diagnose.mockClear();
+      const pending = runner.runPayload({
+        sessionId: 'task',
+        route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+        request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+        companionPayloadTargets: [companionTarget],
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      gateway.handleVerdict('fold-plugin', {
+        type: 'event-verdict',
+        hookId: sent.at(-1)!.hookId,
+        action,
+        reason: 'not applicable',
+      });
+      expect(await pending).toEqual({ kind: 'unchanged' });
+      expect(log.info.mock.calls.map(([event]) => event)).toEqual(['control point stopped']);
+      expect(diagnose).not.toHaveBeenCalled();
+    }
+
+    log.info.mockClear();
+    log.warn.mockClear();
+    diagnose.mockClear();
+    const allowPending = runner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+      companionPayloadTargets: [companionTarget],
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    gateway.handleVerdict('fold-plugin', {
+      type: 'event-verdict',
+      hookId: sent.at(-1)!.hookId,
+      action: 'allow',
+    });
+    expect(await allowPending).toEqual({ kind: 'unchanged' });
+    expect(log.info).not.toHaveBeenCalled();
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(diagnose.mock.calls).toEqual([['payload', 'plugin-unchanged']]);
+  });
+
+  it('records the actual silent reason for companion onFailure=allow request-too-large and transform-rejected', async () => {
+    const companionTarget: CompanionPayloadTarget = {
+      pluginId: 'fold-plugin',
+      onFailure: 'allow',
+      payloadScope: {
+        grant: 'g1',
+        isConversationCurrent: async () => true,
+        isGrantCurrent: () => true,
+      },
+    };
+    const screen = vi.fn(async () => ({
+      action: 'transform' as const,
+      ghostId: 'fold-plugin',
+      ghostName: 'Fold',
+      request: { model: 'm', messages: 'invalid' },
+    }));
+    const control = createRuntimePluginControl({
+      readSettings: () => undefined,
+      captureOwner: () => () => true,
+      now: () => 0,
+      screen,
+    });
+    const diagnose = vi.fn();
+    const runner = createModelRequestPayloadRunner({
+      control: () => control,
+      readSettings: () => undefined,
+      diagnose,
+    });
+
+    expect(await runner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+      companionPayloadTargets: [companionTarget],
+    })).toEqual({ kind: 'unchanged' });
+    expect(diagnose.mock.calls).toEqual([['payload', 'transform-rejected']]);
+
+    diagnose.mockClear();
+    expect(await runner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      failure: 'request-too-large',
+      companionPayloadTargets: [companionTarget],
+    })).toEqual({ kind: 'unchanged' });
+    expect(diagnose.mock.calls).toEqual([['payload', 'request-too-large']]);
+  });
+
   it('records selection-changed when the turn selection changes while the plugin is running', async () => {
     const settings: RuntimePluginSettings = {
       'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'skip-optimization' }],
@@ -335,34 +571,50 @@ describe('model request plugin diagnostics', () => {
     expect(serialized).not.toContain('private/path');
   });
 
-  it('records plugin-error with a fixed reason when the control screen fails', async () => {
-    const settings: RuntimePluginSettings = {
+  it('keeps existing host screen failure warning without duplicating plugin diagnostics', async () => {
+    const log = { debug: vi.fn(), warn: vi.fn(), info: vi.fn() };
+    const host = createRuntimePluginHost({
+      availableGhosts: () => [],
+      getGhostRuntime: () => ({ stateOf: () => 'stopped', spawn: async () => ({ ok: true }) }),
+      listGhostNotificationCandidates: async () => [],
+      findGhostNotificationTarget: () => { throw new Error('SECRET host failure at private/path'); },
+      sendToGhostLogic: () => false,
+      broadcastGhostWindowPush: () => {},
+      ghostOwnerScope: { capture: () => 'o1', isCurrent: () => true, isStable: () => true },
+      log,
+      getGhostOwnerPushStamp: () => undefined,
+      isGhostOwnerStampCurrent: () => true,
+      findGhostForInstanceId: () => null,
+      modelRouteSources: () => ({}) as never,
+    });
+    const diagnose = vi.fn();
+    const runner = createModelRequestPayloadRunner({
+      control: () => host.getGhostRuntimePluginControl(),
+      readSettings: () => pluginSettings.current,
+      diagnose,
+    });
+
+    pluginSettings.current = {
       'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'skip-optimization' }],
     };
-    const rawRequest = syntheticHistory('SECRET_TOOL_OUTPUT');
-    const screen = vi.fn(async () => {
-      throw new Error('SECRET plugin failure at private/path');
-    });
-    const { prepare, log } = preparePiTurn({ settings, screen, now: () => 0 });
-    const prepared = await prepare('s1', 'start');
-    const control = (prepared as { options: Record<symbol, unknown> }).options[MODEL_REQUEST_CONTROL] as
-      (input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    expect(await runner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+    })).toEqual({ kind: 'degraded' });
+    expect(log.warn.mock.calls.map(([event]) => event)).toEqual(['ghost control point screen failed']);
+    expect(diagnose).not.toHaveBeenCalled();
 
-    const result = await control({ phase: 'payload', providerId: 'p', model: 'm', request: rawRequest });
-
-    expect(result.degraded).toBe(true);
-    expect(log.info.mock.calls.filter(([event]) => event !== 'model request plugin diagnostic')).toEqual([]);
-    expect(log.info).toHaveBeenCalledWith('model request plugin diagnostic', {
-      stage: 'payload',
-      reason: 'plugin-error',
-    });
-    expect(diagnosticCalls(log)).toHaveLength(1);
-    expect(Object.keys(diagnosticCalls(log)[0]![1] as Record<string, unknown>)).toEqual(['stage', 'reason']);
-    const serialized = JSON.stringify(diagnosticCalls(log));
-    expect(serialized).not.toContain('s1');
-    expect(serialized).not.toContain('fold-plugin');
-    expect(serialized).not.toContain('SECRET_TOOL_OUTPUT');
-    expect(serialized).not.toContain('private/path');
-    expect(serialized).not.toContain('SECRET plugin failure');
+    log.warn.mockClear();
+    pluginSettings.current = {
+      'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'allow' }],
+    };
+    expect(await runner.runPayload({
+      sessionId: 'task',
+      route: { agentKind: 'pi', providerId: 'p', model: 'm' },
+      request: { model: 'm', messages: [{ role: 'user', content: 'history' }] },
+    })).toEqual({ kind: 'unchanged' });
+    expect(log.warn.mock.calls.map(([event]) => event)).toEqual(['ghost control point screen failed']);
+    expect(diagnose).not.toHaveBeenCalled();
   });
 });
