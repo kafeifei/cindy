@@ -60,7 +60,6 @@ type WaitBudget = ReturnType<typeof createWaitBudget>;
 
 export type RuntimePluginOptimizationDiagnostic =
   | 'optimization-budget'
-  | 'optimization-skipped'
   | 'transform-rejected'
   | 'plugin-error'
   | 'request-too-large';
@@ -212,8 +211,7 @@ export function createRuntimePluginControl(deps: {
               if (target.payloadScope) return;
               const action = result.action !== 'skip-optimization' && !taskPicked.has(target.pluginId)
                 ? 'skip-optimization' : result.action;
-              throw new RuntimePluginControlError(action, target.pluginId, result.failure, result.reason,
-                action === 'skip-optimization' ? 'optimization-skipped' : undefined);
+              throw new RuntimePluginControlError(action, target.pluginId, result.failure, result.reason);
             }
             if (target.payloadScope && result.action === 'transform'
               && 'request' in data && result.request?.model !== data.request?.model) return;

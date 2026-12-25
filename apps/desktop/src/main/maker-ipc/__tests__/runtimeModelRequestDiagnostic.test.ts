@@ -231,7 +231,7 @@ describe('model request plugin diagnostics', () => {
     expect(serialized).not.toContain('Invalid request');
   });
 
-  it('keeps existing fused warnings and adds a controlled payload diagnostic', async () => {
+  it('keeps existing timeout and fused warnings without duplicating plugin diagnostics', async () => {
     vi.useFakeTimers();
     const provider = {
       manifest: {
@@ -300,6 +300,69 @@ describe('model request plugin diagnostics', () => {
     ]);
     expect(log.warn.mock.calls.filter(([event]) => event === 'control point unanswered').at(-1))
       .toEqual(['control point unanswered', expect.objectContaining({ why: 'fused' })]);
-    expect(diagnose.mock.calls).toEqual(Array.from({ length: 4 }, () => ['payload', 'optimization-skipped']));
+    expect(diagnose).not.toHaveBeenCalled();
+  });
+
+  it('records selection-changed when the turn selection changes while the plugin is running', async () => {
+    const settings: RuntimePluginSettings = {
+      'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'skip-optimization' }],
+    };
+    const abort = new AbortController();
+    const rawRequest = syntheticHistory('SECRET_TOOL_OUTPUT');
+    const screen = vi.fn(async () => {
+      abort.abort();
+      return { action: 'allow' as const };
+    });
+    const { prepare, log } = preparePiTurn({ settings, screen, now: () => 0 });
+    const prepared = await prepare('s1', 'start', abort.signal);
+    const control = (prepared as { options: Record<symbol, unknown> }).options[MODEL_REQUEST_CONTROL] as
+      (input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+    const result = await control({ phase: 'payload', providerId: 'p', model: 'm', request: rawRequest });
+
+    expect(result.request).toBe(rawRequest);
+    expect(log.info.mock.calls.filter(([event]) => event !== 'model request plugin diagnostic')).toEqual([]);
+    expect(log.info).toHaveBeenCalledWith('model request plugin diagnostic', {
+      stage: 'payload',
+      reason: 'selection-changed',
+    });
+    expect(diagnosticCalls(log)).toHaveLength(1);
+    expect(Object.keys(diagnosticCalls(log)[0]![1] as Record<string, unknown>)).toEqual(['stage', 'reason']);
+    const serialized = JSON.stringify(diagnosticCalls(log));
+    expect(serialized).not.toContain('s1');
+    expect(serialized).not.toContain('fold-plugin');
+    expect(serialized).not.toContain('SECRET_TOOL_OUTPUT');
+    expect(serialized).not.toContain('private/path');
+  });
+
+  it('records plugin-error with a fixed reason when the control screen fails', async () => {
+    const settings: RuntimePluginSettings = {
+      'will-model-request': [{ pluginId: 'fold-plugin', onFailure: 'skip-optimization' }],
+    };
+    const rawRequest = syntheticHistory('SECRET_TOOL_OUTPUT');
+    const screen = vi.fn(async () => {
+      throw new Error('SECRET plugin failure at private/path');
+    });
+    const { prepare, log } = preparePiTurn({ settings, screen, now: () => 0 });
+    const prepared = await prepare('s1', 'start');
+    const control = (prepared as { options: Record<symbol, unknown> }).options[MODEL_REQUEST_CONTROL] as
+      (input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+    const result = await control({ phase: 'payload', providerId: 'p', model: 'm', request: rawRequest });
+
+    expect(result.degraded).toBe(true);
+    expect(log.info.mock.calls.filter(([event]) => event !== 'model request plugin diagnostic')).toEqual([]);
+    expect(log.info).toHaveBeenCalledWith('model request plugin diagnostic', {
+      stage: 'payload',
+      reason: 'plugin-error',
+    });
+    expect(diagnosticCalls(log)).toHaveLength(1);
+    expect(Object.keys(diagnosticCalls(log)[0]![1] as Record<string, unknown>)).toEqual(['stage', 'reason']);
+    const serialized = JSON.stringify(diagnosticCalls(log));
+    expect(serialized).not.toContain('s1');
+    expect(serialized).not.toContain('fold-plugin');
+    expect(serialized).not.toContain('SECRET_TOOL_OUTPUT');
+    expect(serialized).not.toContain('private/path');
+    expect(serialized).not.toContain('SECRET plugin failure');
   });
 });

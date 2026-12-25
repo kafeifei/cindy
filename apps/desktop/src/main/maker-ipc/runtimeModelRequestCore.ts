@@ -75,7 +75,6 @@ export type ModelRequestPayloadRunResult =
 
 export type ModelRequestDiagnosticReason =
   | 'optimization-budget'
-  | 'optimization-skipped'
   | 'transform-rejected'
   | 'plugin-error'
   | 'request-too-large'
@@ -339,10 +338,7 @@ export function createModelRequestPayloadRunner(deps: ModelRequestPayloadRunnerD
       },
     );
 
-    if (!pending) {
-      deps.diagnose?.('payload', 'selection-changed');
-      return { kind: 'unchanged' };
-    }
+    if (!pending) return { kind: 'unchanged' };
 
     let finalData: GhostModelPayloadPointData;
     try {
@@ -354,16 +350,13 @@ export function createModelRequestPayloadRunner(deps: ModelRequestPayloadRunnerD
       }
       if (error instanceof RuntimePluginControlError) {
         if (error.action === 'skip-optimization') {
-          deps.diagnose?.('payload', error.diagnostic ?? 'optimization-skipped');
+          if (error.diagnostic) deps.diagnose?.('payload', error.diagnostic);
           return { kind: 'degraded' };
         }
         if (error.action === 'skip') return { kind: 'skip', reason: error.reason || 'Plugin skipped model request', failure: error.failure, pluginId: error.pluginId };
         if (error.action === 'block') return { kind: 'block', reason: error.reason || 'Plugin blocked model request', failure: error.failure, pluginId: error.pluginId };
       }
-      if (skipOptimization) {
-        deps.diagnose?.('payload', 'plugin-error');
-        return { kind: 'degraded' };
-      }
+      if (skipOptimization) return { kind: 'degraded' };
       throw error;
     }
 
