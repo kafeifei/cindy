@@ -112,6 +112,22 @@ describe('fetchWithSafeRedirect', () => {
     expect(spy.mock.calls[0][0]).toBe('https://gitlab.example.com/api/v4/user');
   });
 
+  it('refuses HTTPS→HTTP same-host downgrade redirect', async () => {
+    const spy = vi.fn<FetchImpl>(async () =>
+      new Response(null, {
+        status: 301,
+        headers: { location: 'http://gitlab.example.com/api/v4/user' },
+      }),
+    );
+    vi.stubGlobal('fetch', spy);
+    await expect(
+      fetchWithSafeRedirect('https://gitlab.example.com/api/v4/user', {
+        headers: { 'PRIVATE-TOKEN': 'SECRET' },
+      }),
+    ).rejects.toBeInstanceOf(GitlabApiError);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it('throws on too many redirects with last 3xx status', async () => {
     const spy = vi.fn<FetchImpl>(async () =>
       new Response(null, {

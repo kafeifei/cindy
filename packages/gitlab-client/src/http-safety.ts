@@ -47,7 +47,7 @@ export async function fetchWithSafeRedirect(
   maxRedirects = MAX_REDIRECTS,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
-  const { origin, host } = new URL(url);
+  const { origin, host, protocol } = new URL(url);
   let current = url;
   let lastStatus = 0;
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -65,7 +65,9 @@ export async function fetchWithSafeRedirect(
         res.status,
       );
     }
-    if (target.host !== host) {
+    const isHostChange = target.host !== host;
+    const isDowngrade = target.protocol === 'http:' && protocol === 'https:';
+    if (isHostChange || isDowngrade) {
       throw new GitlabApiError(
         `GitLab refused cross-host redirect ${origin} → ${target.origin} ` +
           '(PRIVATE-TOKEN not replayed across hosts)',
