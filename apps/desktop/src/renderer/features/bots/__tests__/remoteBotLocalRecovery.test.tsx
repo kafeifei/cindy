@@ -41,7 +41,6 @@ const h = vi.hoisted(() => ({
   cloud: { enabled: false, selfDeviceId: null, humanActorId: null, actors: [], demotedBotIds: [] } as import('../../../../shared/companionCloud').CompanionCloudSnapshot,
   cloudView: vi.fn(),
   taskDone: [] as string[],
-  bootstrapFailed: new Set<string>() as ReadonlySet<string>,
   relayStatus: null as ((state: { status: 'stopped' | 'connecting' | 'online' }) => void) | null,
 }));
 vi.mock('../companionCloudStore', () => ({
@@ -93,7 +92,6 @@ vi.mock('../useRemoteBots', () => ({
   ],
 }));
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
-  useRemoteBootstrapFailedDeviceIds: () => h.bootstrapFailed,
   remoteProjectsStore: {
     pinSessionOrigin: h.pin,
     markCompanionSessionOrigin: h.markCompanion,

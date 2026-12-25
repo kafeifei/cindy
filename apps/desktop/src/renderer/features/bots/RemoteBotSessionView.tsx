@@ -6,7 +6,7 @@ import { Navigate, useLocation, useParams, type NavigateProps } from 'react-rout
 import { standardSessionRoute } from '@/lib/orcaSessionIdentity';
 import { useTranslation } from 'react-i18next';
 import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
-import { remoteProjectsStore, useRemoteBootstrapFailedDeviceIds } from '@/features/device-link/remoteProjectsStore';
+import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import type { Session } from '@/lib/ccAgent.types';
 import { Spinner } from '@/components/ui/spinner';
 import { useBotPluginFocusedSession } from './useBotPluginFocusedSession';
@@ -102,11 +102,9 @@ function RemoteBotSessionGate() {
     unresponsiveDevicesStore.subscribe,
     () => (deviceId ? unresponsiveDevicesStore.getSnapshot().has(deviceId) : false),
   );
-  const bootstrapFailedDeviceIds = useRemoteBootstrapFailedDeviceIds();
-  const homeBootstrapFailed = !!deviceId && bootstrapFailedDeviceIds.has(deviceId);
   const [unreachableDeviceId, setUnreachableDeviceId] = useState<string | null>(null);
   const homeUnreachable = !!deviceId && unreachableDeviceId === deviceId;
-  const homeUnavailable = homeUnresponsive || homeBootstrapFailed || homeUnreachable;
+  const homeUnavailable = !!cloudActor && (homeUnresponsive || homeUnreachable);
   const firstConnectionPending = useDeviceLinkFirstConnectionPending();
   const openedConnecting = useRef(firstConnectionPending);
   if (!firstConnectionPending) openedConnecting.current = false;
@@ -140,8 +138,7 @@ function RemoteBotSessionGate() {
     const owner = getDataOwnerGeneration();
     setFailed(false);
     setOriginalTask(false);
-    setUnreachableDeviceId(null);
-    if (recoveringLocalLoad || ((homeUnresponsive || homeBootstrapFailed) && cloudActor) || !deviceId || !bot?.online || (!requestedSessionId && recoveringHere.current && homeActor?.homeDeviceId === cloud.selfDeviceId)) return;
+    if (recoveringLocalLoad || (homeUnresponsive && cloudActor) || !deviceId || !bot?.online || (!requestedSessionId && recoveringHere.current && homeActor?.homeDeviceId === cloud.selfDeviceId)) return;
     setValidatedSessionId(null);
     const request: RemoteResourceGetRequest = {
       client: { protocolVersion: 1, primitives: ['status', 'session-link'] },
@@ -161,6 +158,7 @@ function RemoteBotSessionGate() {
         bot.deviceName,
       );
       if (!resolved || resolved.id !== bot.id || !resolved.sessionId) { setReady(null); throw new Error('Companion is not ready'); }
+      setUnreachableDeviceId(null);
       const canonicalId = resolved.sessionId;
       if (requestedSessionId && canonicalId !== requestedSessionId) {
         setOriginalTask(true);
@@ -245,20 +243,29 @@ function RemoteBotSessionGate() {
           'DEVICE_LINK_REMOTE_DISABLED',
         ];
         if (denied.includes(code ?? '') || denied.some(value => String(error).includes(`[${value}]`))) setReady(null);
-        if (isHomeUnreachableError(error) && cloudActor) setUnreachableDeviceId(deviceId);
-        else setFailed(true);
+        if (isHomeUnreachableError(error) && cloudActor) {
+          setUnreachableDeviceId(deviceId);
+        } else {
+          setUnreachableDeviceId(null);
+          setFailed(true);
+        }
       }
     });
     return () => {
       disposed = true;
     };
-  }, [deviceId, botId, sessionId, bot?.online, bot?.deviceName, retry, requestedSessionId, canonicalEntry, recoveryHere, recoveringLocalLoad, homeUnresponsive, homeBootstrapFailed, homeActor?.id, homeActor?.homeDeviceId, cloud.enabled, cloud.humanActorId, cloud.selfDeviceId]);
+  }, [deviceId, botId, sessionId, bot?.online, bot?.deviceName, retry, requestedSessionId, canonicalEntry, recoveryHere, recoveringLocalLoad, homeUnresponsive, homeActor?.id, homeActor?.homeDeviceId, cloud.enabled, cloud.humanActorId, cloud.selfDeviceId]);
 
   useEffect(() => {
     if (!failed || !bot?.online || !ready) return;
     const timer = setTimeout(() => setRetry(value => value + 1), 5_000);
     return () => clearTimeout(timer);
   }, [failed, bot?.online, ready]);
+  useEffect(() => {
+    if (!homeUnreachable || homeUnresponsive || !bot?.online) return;
+    const timer = setTimeout(() => setRetry(value => value + 1), 5_000);
+    return () => clearTimeout(timer);
+  }, [homeUnreachable, homeUnresponsive, bot?.online, retry]);
   const identity = useMemo(
     () =>
       ready
@@ -314,7 +321,7 @@ function RemoteBotSessionGate() {
     void ensureBotProfilesLoaded(true).catch(() => undefined).finally(() => { localReloadInFlight.current = false; });
   };
   const redirectToTask = requestedSessionId && deviceId
-    && (originalTask || failed || !bot?.online || bot.sessionId !== requestedSessionId);
+    && (originalTask || failed || homeUnavailable || !bot?.online || bot.sessionId !== requestedSessionId);
   const redirectToLocal = !requestedSessionId && recoveringHere.current && homeActor?.homeDeviceId === cloud.selfDeviceId
     && !recoveryHere && !cloud.demotedBotIds.includes(botId!) && profileLoadState === 'ready';
   const offlineActor = !requestedSessionId && (recoveryHere || recoveryHydrationPending) ? homeActor : cloudActor;
