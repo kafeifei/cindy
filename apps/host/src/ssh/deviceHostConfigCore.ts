@@ -1,5 +1,8 @@
 import { access } from 'node:fs/promises';
-import { commitSshHostPrefs, readSshHostPrefsSnapshot } from '../../../desktop/src/main/remote-ssh/sshHostPrefsCore.js';
+import { types as utilTypes } from 'node:util';
+import {
+  commitSshHostPrefs, readSshHostPrefsSnapshot, SshHostPrefsConflictError,
+} from '../../../desktop/src/main/remote-ssh/sshHostPrefsCore.js';
 import { renameManagedHost, addManagedHostWithInclude, updateManagedHostFields, readSshConfigDetailed, type HostConfig } from '@cindy/maker-remote-ssh';
 import type { DeviceControllerBinding } from './deviceControllerOwner.js';
 import { sshDirectoryPaths } from './directory-write-lease.js';
@@ -19,6 +22,21 @@ function managedConfig(spec: Parameters<Ports['upsertHost']>[0]): HostConfig {
 }
 
 
+const PREFS_DIAGNOSTIC_CODES = new Set([
+  'EACCES', 'EBUSY', 'EDQUOT', 'EEXIST', 'EINVAL', 'EIO', 'EISDIR', 'ELOOP',
+  'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS', 'EXDEV',
+]);
+
+function prefsFailureCode(error: unknown): string {
+  if (error instanceof SshHostPrefsConflictError) return 'CONFLICT';
+  if (error instanceof SyntaxError || (utilTypes.isNativeError(error) && error.name === 'SyntaxError')) return 'INVALID_JSON';
+  if (utilTypes.isNativeError(error)) {
+    const code = Object.getOwnPropertyDescriptor(error, 'code')?.value;
+    if (typeof code === 'string' && PREFS_DIAGNOSTIC_CODES.has(code)) return code;
+  }
+  return 'UNKNOWN';
+}
+
 export function createDeviceHostConfigCore(profile: string, home: string, ports: {
   current(): void;
   pin(alias: string, fingerprint: string, check: Check): Promise<void>;
@@ -34,7 +52,7 @@ export function createDeviceHostConfigCore(profile: string, home: string, ports:
     let before: ReturnType<typeof readSshHostPrefsSnapshot>;
     try { before = readSshHostPrefsSnapshot(profile, ports, true); }
     catch (error) {
-      ports.warn(`device SSH host name was not saved: ${error instanceof Error ? error.name : 'unknown'}`);
+      ports.warn(`device SSH host name was not saved (stage=read, code=${prefsFailureCode(error)})`);
       return;
     }
     const currentName = before.prefs[spec.alias]?.displayName;
@@ -45,7 +63,7 @@ export function createDeviceHostConfigCore(profile: string, home: string, ports:
         { expectedRevision: before.revision, assertWritable: assertCurrent });
     } catch (error) {
       assertCurrent();
-      ports.warn(`device SSH host name was not saved: ${error instanceof Error ? error.name : 'unknown'}`);
+      ports.warn(`device SSH host name was not saved (stage=commit, code=${prefsFailureCode(error)})`);
     }
   }
   return {
