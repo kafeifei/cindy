@@ -300,7 +300,6 @@ export async function computeModelGroupSwitchOffer(
         && candidate.providerId !== (blockedDelegatedOrigin ? groupOriginBase.providerId : current.providerId)
         && (failedCurrent || failedOrigin || sameGroup);
       if (failed && recovery) {
-        // A dependent plugin is excluded for this turn without starting its own cooldown.
         const record = inheritedFailure
           ? () => recovery.recordInheritedFailure?.(key)
           : () => recovery.recordUnavailable(candidate);
