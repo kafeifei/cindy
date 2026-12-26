@@ -32,6 +32,7 @@ import {
   runtimeCustomProviderId,
   storedCustomProviderId,
   type AgentKind,
+  type AuthMethod,
   type CustomProviderConfig,
   type ProviderView,
 } from '@cindy/model-providers';
@@ -233,7 +234,7 @@ export interface ProviderHandlerDeps extends ProviderMutationDeps {
   readSavedProviderRoute(
     providerId: string,
     agent: AgentKind,
-  ): { baseUrl: string; modelsUrl: string | null; catalogPresetId?: string; authMethod?: ProviderProbeSpec['authMethod'] } | null;
+  ): { baseUrl: string; modelsUrl: string | null; catalogPresetId?: string; authMethod?: AuthMethod } | null;
   scanLocalCli(includeLocalPi?: boolean): Promise<LocalCliDetection[]>;
   setModelsDisabled(providerId: string, modelIds: readonly string[], disabled: boolean): void;
   setProviderDisabled(providerId: string, disabled: boolean): void;
