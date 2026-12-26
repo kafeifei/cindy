@@ -226,9 +226,17 @@ function indexReplyDollarMath(input: string, tokens: RegExp, ends: Map<number, n
   return indexed;
 }
 
-function replyUrlEnd(token: string, index: number, ends: ReadonlyMap<number, number>): number {
-  for (const { 0: opener, index: offset } of token.matchAll(/\\[\\!]|!?\[/g)) {
-    if (opener.endsWith('[') && ends.has(index + offset + opener.length - 1)) return index + offset;
+function replyUrlEnd(token: string, index: number, ends: ReadonlyMap<number, number>, insideLabel = false): number {
+  let depth = 0;
+  for (const { 0: part, index: offset } of token.matchAll(/\\[\\!\[\]]|!?\[|\]/g)) {
+    if (part.startsWith('\\')) continue;
+    if (part === ']') {
+      if (insideLabel && !depth) return index + offset;
+      if (depth) depth--;
+    } else {
+      if (ends.has(index + offset + part.length - 1)) return index + offset;
+      depth++;
+    }
   }
   return index + token.length;
 }
@@ -479,7 +487,7 @@ function plainReplyLine(input: string): string {
     parts.push(input.slice(cursor, index));
     cursor = tokens.lastIndex;
     if (/^https?:\/\//i.test(token)) {
-      cursor = replyUrlEnd(token, index, ends);
+      cursor = replyUrlEnd(token, index, ends, labels.length > 0);
       while (/[*_~]/.test(input.charAt(cursor - 1))) cursor--;
       afterUrl = cursor;
       parts.push(input.slice(index, cursor));
@@ -553,6 +561,26 @@ function plainReplyLine(input: string): string {
 function canFlankStrikethrough(inside: string, outside: string): boolean {
   const text = /[^\s\p{P}\p{S}]/u;
   return /\S/.test(inside) && (text.test(inside) || !text.test(outside));
+}
+
+function beforeReplyUrlPunctuation(token: string, end = token.length): number {
+  while (end > 0 && '.,;:!?)]'.includes(token[end - 1])) end--;
+  return end;
+}
+
+function lastPairedUrlBracketEnd(token: string, limit: number): number {
+  const depth = { ')': 0, ']': 0 };
+  let end = 0;
+  for (let i = 0; i < limit; i++) {
+    const ch = token[i];
+    if (ch === '(') depth[')']++;
+    else if (ch === '[') depth[']']++;
+    else if ((ch === ')' || ch === ']') && depth[ch]) {
+      depth[ch]--;
+      end = i + 1;
+    }
+  }
+  return end;
 }
 
 function protectReplyUrls(
@@ -655,8 +683,7 @@ function protectReplyUrls(
   };
   for (const { 0: token, index } of line.matchAll(/https?:\/\/(?:(?!https?:\/\/)[^\s<>"'，。！？；：、）】》」』”’—–…])+/gi)) {
     appendText(index);
-    let end = token.length;
-    while (end > 0 && '.,;:!?)]'.includes(token.charAt(end - 1))) end--;
+    let end = beforeReplyUrlPunctuation(token);
     if (open.size) {
       const markers = [...open.keys()];
       const wrappedAtEnd = markers.some(marker => token.endsWith(marker, end));
@@ -674,6 +701,8 @@ function protectReplyUrls(
     const suffixStart = end;
     const suffix: [string, number][] = [];
     let literalSuffix = '';
+    let bracketEnd: number | undefined;
+    let outer: { start: number; width: number } | undefined;
     while (open.size && end > 0 && /[*_~]/.test(token[end - 1])) {
       const char = token[end - 1];
       let start = end - 1;
@@ -682,14 +711,25 @@ function protectReplyUrls(
       while (token[slash - 1] === '\\') slash--;
       const first = start + ((start - slash) % 2);
       const width = end - first;
+      const singles = open.get(char);
+      const doubles = width >= 2 ? open.get(char + char) : undefined;
+      if (outer) {
+        bracketEnd ??= lastPairedUrlBracketEnd(token, suffixStart);
+        if (end < bracketEnd) break;
+        const innerStart = Math.max(singles?.at(-1) ?? -1, doubles?.at(-1) ?? -1);
+        if (innerStart < outer.start || (innerStart === outer.start && end - start > outer.width)) break;
+      }
+      const outerStart = Math.min(singles?.[0] ?? Infinity, doubles?.[0] ?? Infinity);
       if (char === '~') {
         if (width === 2 && close('~~', suffix)) end = first;
       } else if (width && canCloseUrlRun(char, width)) {
         while (end - first >= 2 && close(char + char, suffix)) end -= 2;
         while (end > first && close(char, suffix)) end--;
       }
-      literalSuffix = token.slice(start, end) + literalSuffix;
-      end = start;
+      const next = end === start ? beforeReplyUrlPunctuation(token, start) : start;
+      outer = next < start ? { start: outerStart, width } : undefined;
+      literalSuffix = token.slice(next, end) + literalSuffix;
+      end = next;
     }
     for (const [marker, start] of suffix) preserveUnpaired(marker, start);
     output.push(keep(token.slice(0, end) + literalSuffix));

@@ -571,6 +571,44 @@ describe('live group task card (revision 2)', () => {
   });
 
   it.each([
+    ['**See (*https://a.test/x*)**', 'See (https://a.test/x)'],
+    ['**See (*https://a.test/x*).**!', 'See (https://a.test/x).!'],
+    ['*Read (**https://a.test/a(b)**)*', 'Read (https://a.test/a(b))'],
+    ['__Read (_https://a.test/a__b_)__', 'Read (https://a.test/a__b)'],
+    ['~~Read [*https://a.test/x*]~~', 'Read [https://a.test/x]'],
+    ['**Read (~~https://a.test/old~~)**', 'Read (https://a.test/old)'],
+    ['**Read (*see [__https://a.test/x__]*).**', 'Read (see [https://a.test/x]).'],
+    ['*See (*https://a.test/x*)*', 'See (https://a.test/x)'],
+    ['***See (***https://a.test/x***)***', 'See (https://a.test/x)'],
+    ['***Read (**https://a.test/x**)***', 'Read (https://a.test/x)'],
+    ['**See (*https://a.test/x*)**后续', 'See (https://a.test/x)后续'],
+    ['**See (*https://a.test/x*),** [docs](r)', 'See (https://a.test/x), docs'],
+    ['**See (*https://a.test/x*)**[docs](r)', 'See (https://a.test/x)docs'],
+    ['[**Read (*https://a.test/x*)**](guide) now', 'Read (https://a.test/x) now'],
+    ['[**Read [*https://a.test/x*]**](guide) now', 'Read [https://a.test/x] now'],
+    ['[**Read [*https://a.test/q[k]=x*]**](guide)', 'Read [https://a.test/q[k]=x]'],
+  ])('keeps punctuation between paired URL emphasis markers (case %#)', (reply, expected) => {
+    expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
+  });
+
+  it.each([
+    ['**See (https://a.test/path*)**', 'See (https://a.test/path*)'],
+    ['**See (*https://a.test/f(*)*)**', 'See (https://a.test/f(*))'],
+    ['**See (*https://a.test/?q=*draft**)**', 'See (https://a.test/?q=*draft*)'],
+    ['**See (*https://a.test/x*)** and https://b.test/y*', 'See (https://a.test/x) and https://b.test/y*'],
+    ['*See **https://a.test/f(*)** and https://b.test/y*', 'See https://a.test/f(*) and https://b.test/y'],
+    ['*See **https://a.test/?q[*]** and https://b.test/y*', 'See https://a.test/?q[*] and https://b.test/y'],
+    ['*See _https://a.test/**._ and https://b.test/y*', 'See https://a.test/**. and https://b.test/y'],
+    ['_See **https://a.test/?q=__.** and https://b.test/y_', 'See https://a.test/?q=__. and https://b.test/y'],
+    [String.raw`*See _https://a.test/x\**._ and https://b.test/y*`, String.raw`See https://a.test/x\**. and https://b.test/y`],
+    ['*See *https://a.test/**.* and https://b.test/y*', 'See https://a.test/**. and https://b.test/y'],
+    ['_See _https://a.test/?q=__._ and https://b.test/y_', 'See https://a.test/?q=__. and https://b.test/y'],
+    ['*See *https://a.test/f(*)* and https://b.test/y*', 'See https://a.test/f(*) and https://b.test/y'],
+  ])('keeps literal URL markers separate from nested emphasis (case %#)', (reply, expected) => {
+    expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
+  });
+
+  it.each([
     'araç_v2 at https://a.test/build_',
     'café__v2 at https://a.test/build__',
     'cafe\u0301_v2 at https://a.test/build_',
