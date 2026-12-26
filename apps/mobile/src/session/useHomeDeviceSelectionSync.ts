@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { getMobileAuthOwner, isMobileAuthOwnerCurrent, type MobileAuthOwnerGeneration } from '@/auth/authOwnerGeneration';
 import { getSelfHostedRelayRouteGeneration } from '@/device-link/selfHostedRelayRouting';
 import { getHomeDeviceDirectoryScopeKey } from './homeDeviceDirectoryScope';
-import { readHomeViewPreferences } from './homeViewPreferenceStore';
+import { getMobileAgentNetPreferences } from '@/device-link/agentNetPreferences';
+import { canBrowseMobileHomeDevice, type MobileHomePresentation } from './mobileHome';
+import { clearHomeDeviceSelection, readHomeViewPreferences } from './homeViewPreferenceStore';
 import { useRetainedHomeState, type HomeViewSession } from './homeViewSession';
 
 export const HOME_SELECTED_DEVICE_DIRECTORY_KEY = 'selectedDeviceDirectory';
@@ -157,4 +159,51 @@ export function useHomeDeviceSelectionSync(input: {
     clearSelectedDeviceMemory,
     applyInitialSelectedDevice,
   };
+}
+
+export function useHomeDeviceSelectionCleanup(input: {
+  selection: ReturnType<typeof useHomeDeviceSelectionSync>;
+  viewSession: HomeViewSession;
+  homeAuthOwner: MobileAuthOwnerGeneration;
+  homeCacheUserId: string;
+  homeDeviceDirectoryScopeKey: string;
+  home: MobileHomePresentation;
+  initialHomeSettled: boolean;
+  completeRosterRoute: number | null;
+  listVisible: boolean;
+  restoredSelectionUnvalidatedRef: MutableRefObject<boolean>;
+}) {
+  const {
+    selection, viewSession, homeAuthOwner, homeCacheUserId, homeDeviceDirectoryScopeKey,
+    home, initialHomeSettled, completeRosterRoute, listVisible, restoredSelectionUnvalidatedRef,
+  } = input;
+  const {
+    storedSelectedDeviceId, selectedDeviceId, selectedDeviceDeleted, selectedDeviceScopeMismatch, clearSelectedDeviceMemory,
+  } = selection;
+  const selectionRelayRoute = getSelfHostedRelayRouteGeneration();
+  const selectionAgentNetGeneration = getMobileAgentNetPreferences().generation;
+  useEffect(() => {
+    if (!storedSelectedDeviceId || selectedDeviceScopeMismatch || (!selectedDeviceDeleted && !initialHomeSettled)) return;
+    if (viewSession.read<string | null>('selectedDeviceId', null) !== storedSelectedDeviceId) return;
+    const isSelectionScopeCurrent = () => homeAuthOwner.accountId === homeCacheUserId
+      && isMobileAuthOwnerCurrent(homeAuthOwner)
+      && selectionRelayRoute === getSelfHostedRelayRouteGeneration()
+      && selectionAgentNetGeneration === getMobileAgentNetPreferences().generation;
+    if (!isSelectionScopeCurrent()) return;
+    // A previous directory can still be visible and settled while the new roster loads.
+    if (!selectedDeviceDeleted && (!listVisible || completeRosterRoute !== selectionRelayRoute)) return;
+    const missing = selectedDeviceDeleted || home.selectedDeviceId === null;
+    let restoredUnavailable = false;
+    if (!missing && restoredSelectionUnvalidatedRef.current) {
+      const filter = home.deviceFilters.find((item) => item.deviceId === selectedDeviceId);
+      restoredUnavailable = !!filter && !canBrowseMobileHomeDevice(filter);
+      restoredSelectionUnvalidatedRef.current = false;
+    }
+    if (!missing && !restoredUnavailable) return;
+    clearSelectedDeviceMemory();
+    if (!selectedDeviceDeleted) {
+      void clearHomeDeviceSelection(homeAuthOwner.accountKey, storedSelectedDeviceId, isSelectionScopeCurrent, homeDeviceDirectoryScopeKey);
+    }
+  }, [clearSelectedDeviceMemory, completeRosterRoute, home.deviceFilters, home.selectedDeviceId, homeAuthOwner, homeCacheUserId, homeDeviceDirectoryScopeKey, initialHomeSettled,
+    listVisible, restoredSelectionUnvalidatedRef, selectedDeviceDeleted, selectedDeviceId, selectedDeviceScopeMismatch, selectionAgentNetGeneration, selectionRelayRoute, storedSelectedDeviceId, viewSession]);
 }

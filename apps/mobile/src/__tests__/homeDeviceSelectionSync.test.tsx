@@ -15,10 +15,13 @@ import { getHomeDeviceDirectoryScopeKey } from '@/session/homeDeviceDirectorySco
 import {
   clearHomeDeviceSelection,
   clearHomeViewPreferences,
+  readHomeViewPreferences,
   saveHomeViewPreferences,
 } from '@/session/homeViewPreferenceStore';
 import { getHomeViewSession } from '@/session/homeViewSession';
-import { useHomeDeviceSelectionSync } from '@/session/useHomeDeviceSelectionSync';
+import { buildMobileHomePresentation } from '@/session/mobileHome';
+import { useVisibleMemo } from '@/utils/useVisibleMemo';
+import { useHomeDeviceSelectionCleanup, useHomeDeviceSelectionSync } from '@/session/useHomeDeviceSelectionSync';
 import { useMobileHomeFilterContext, type MobileHomeFilterContext } from '@/widgets/useMobileHomeFilterContext';
 
 const storage = vi.hoisted(() => new Map<string, string>());
@@ -68,9 +71,11 @@ let filterState!: MobileHomeFilterContext;
 let restoredUnvalidatedRef!: { current: boolean };
 
 function Harness({
+  snapshot,
   hydrated = true,
   onInitialCapture,
 }: {
+  snapshot?: { ids: string[]; route: number | null; visible: boolean };
   hydrated?: boolean;
   onInitialCapture?: (expected: { relayRouteGeneration: number; directoryScopeKey: string; writeSeq: number }) => void;
 }) {
@@ -97,6 +102,17 @@ function Harness({
     homeViewPreferencesHydrated: hydrated,
     homeDeviceDeletions: emptyDeletions,
     restoredSelectionUnvalidatedRef,
+  });
+
+  const listVisible = snapshot?.visible ?? false;
+  const devices = useVisibleMemo(listVisible, () => (snapshot?.ids ?? []).map(deviceId => ({
+    deviceId, name: deviceId, canOpen: true, state: 'online',
+  })), [snapshot]);
+  const home = buildMobileHomePresentation({ devices, selectedDeviceId: homeState.selectedDeviceId, sessions: [] });
+  useHomeDeviceSelectionCleanup({
+    selection: homeState, viewSession, homeAuthOwner, homeCacheUserId: ACCOUNT_ID, homeDeviceDirectoryScopeKey,
+    completeRosterRoute: snapshot?.route ?? null,
+    home, initialHomeSettled: !!snapshot, listVisible, restoredSelectionUnvalidatedRef,
   });
 
   filterState = useMobileHomeFilterContext({
@@ -355,4 +371,48 @@ it('skips a stale initial apply when the relay changed during startup and restor
   });
   expect(homeState.selectedDeviceId).toBe('relay-mac');
   expect(filterState.preferences.selectedDevice).toEqual({ deviceId: 'relay-mac', name: 'Relay Mac' });
+});
+
+it('waits for the returning relay roster before validating or clearing the restored home filter', async () => {
+  const owner = getMobileAuthOwner();
+  setActiveSelfHostedRelay(RELAY_A);
+  const selectedDevice = { deviceId: 'dev-x', name: 'Mac X' };
+  await saveHomeViewPreferences({
+    selectedDevice, selectedDeviceOwner: owner.accountKey,
+    selectedDeviceDirectory: getHomeDeviceDirectoryScopeKey(owner.accountKey),
+  });
+  await mount();
+  const show = async (ids: string[], route: number | null, visible = true) => {
+    await act(async () => {
+      root!.render(createElement(Harness, { snapshot: { ids, route, visible } }));
+    });
+  };
+  const checkSelection = async (expected: typeof selectedDevice | null) => {
+    expect(homeState.selectedDeviceId).toBe(expected?.deviceId ?? null);
+    expect(filterState.preferences.selectedDevice).toEqual(expected);
+    expect(filterState.filtersActive).toBe(!!expected);
+    expect((await readHomeViewPreferences(PREF_OWNER, owner.accountKey)).selectedDevice).toEqual(expected);
+  };
+  const first = getSelfHostedRelayRouteGeneration();
+  await show(['dev-x'], first);
+  await checkSelection(selectedDevice);
+  await show(['dev-x'], first, false);
+  await act(async () => { setActiveSelfHostedRelay(null); });
+  const official = getSelfHostedRelayRouteGeneration();
+  await show(['dev-y'], official);
+  await checkSelection(null);
+  await act(async () => { await clearHomeDeviceSelection(owner.accountKey, 'dev-x', () => true,
+    getHomeDeviceDirectoryScopeKey(owner.accountKey)); });
+  await show(['dev-y'], official, false);
+  await act(async () => { setActiveSelfHostedRelay(RELAY_A); });
+  await show(['dev-y'], official);
+  await checkSelection(selectedDevice);
+  await show([], null);
+  await checkSelection(selectedDevice);
+  const current = getSelfHostedRelayRouteGeneration();
+  await show(['dev-x'], current);
+  await checkSelection(selectedDevice);
+  expect(restoredUnvalidatedRef.current).toBe(false);
+  await show([], current);
+  await checkSelection(null);
 });

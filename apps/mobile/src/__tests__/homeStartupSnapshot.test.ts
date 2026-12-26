@@ -107,6 +107,7 @@ async function boot(preferencesReady = true, saved: Partial<cache.HomeListSnapsh
   const readDeviceList = vi.fn(async () => directory);
   const invoke = vi.fn(async (_device: string, method: string) =>
     method === 'local-db:sessions:list' ? list.promise : method === 'maker:list-active' ? ACTIVE_NONE : null);
+  const setCompleteRosterRoute = vi.fn();
   const setDisplayOrderSeed = vi.fn();
   const hydrateRemoteProjectAliases = vi.fn();
   const loadHomeRef = ref<() => void>(noop);
@@ -141,7 +142,7 @@ async function boot(preferencesReady = true, saved: Partial<cache.HomeListSnapsh
     softInvalidateDeviceMirrors: (ids: string[]) => remoteSessionStore.markDevicesOffline(ids),
     invalidateOfflineScheduleIndexFailureFor: noop, reconcileHomeDeviceSyncScope: noop, markHomeScheduleIndexDirty: noop,
     requestHomeFullReload: noop, updateDeviceConnectionState: noop, setRefreshing: noop, setDevices: noop,
-    setLastSyncedAt: noop, setHomeDirectoryRetryAttempt: noop, setDirectoryAuthoritative: noop,
+    setCompleteRosterRoute, setLastSyncedAt: noop, setHomeDirectoryRetryAttempt: noop, setDirectoryAuthoritative: noop,
     setDeviceRosterState: noop, setDeviceConnectionStates: noop, setDisplayOrderSeed, hydrateRemoteProjectAliases,
     collectHomeListSnapshot, restoreSessionScheduleIndexEntries,
     setScheduleIndex: (update: (current: ScheduleIndex) => ScheduleIndex) =>
@@ -158,7 +159,7 @@ async function boot(preferencesReady = true, saved: Partial<cache.HomeListSnapsh
   const finishPreferences = () => { bindings.homeViewPreferencesHydrated = true; mount().startSilentHomeSync(); };
   return { directory, agentNetEncrypted, owner, route, rosterVersionRef, directoryBudgetRef, revokedDevices, invoke, readDeviceList,
     finishPreferences, hydrateRemoteProjectAliases, commitDisplayOrder,
-    setDisplayOrderSeed, cancel, loadHome, deliver: () => read.resolve(original),
+    setCompleteRosterRoute, setDisplayOrderSeed, cancel, loadHome, deliver: () => read.resolve(original),
     finish: (rows = [row('new-a', 'a')]) => list.resolve(rows) };
 }
 
@@ -183,6 +184,7 @@ it('reconciles a relay deletion marker against the active relay directory', asyn
     await advance();
     app.finish();
     await advance();
+    expect(app.setCompleteRosterRoute).toHaveBeenCalledWith(app.route.current);
     expect(cache.getHomeDeviceDeletions(scope).has('a')).toBe(false);
   } finally {
     routing.setActiveSelfHostedRelay(null);
@@ -289,6 +291,7 @@ it.each(['empty', 'deleted', 'archived', 'removed', 'disabled', 'revoked', 'unli
   await advance(2000);
   app.finish();
   await advance();
+  if (boundary === 'partial' || boundary === 'stale') expect(app.setCompleteRosterRoute).toHaveBeenLastCalledWith(null);
   if (boundary === 'empty') remoteSessionStore.setDeviceSessions('b', 'b', []);
   if (boundary === 'removed') remoteSessionStore.removeDevice('b');
   if (boundary === 'deleted' || boundary === 'archived') {

@@ -8,7 +8,7 @@ import { useOrcaQuestionRows } from './useOrcaQuestionRows';
 import { ProjectPickerIcon } from './ProjectPickerIcon';
 import { ProjectSettingsSheet } from './ProjectSettingsSheet';
 import { matchesPluginSessionSource, type PluginSessionFilter } from '@cindy/maker-shared/mcp-apps';
-import { getMobileAgentNetPreferences, mobileAgentNetRequiresEncryption } from '@/device-link/agentNetPreferences';
+import { mobileAgentNetRequiresEncryption } from '@/device-link/agentNetPreferences';
 import { useProjectArchiveAction } from './useProjectArchiveAction';
 import { useStableHomeSections, type HomeDisplayOrder } from './homeStableOrder';
 import { playHaptic } from '@/platform/haptics';
@@ -378,7 +378,6 @@ import {
   type HomeSection,
 } from '@/session/homeSections';
 import {
-  clearHomeDeviceSelection,
   readHomeCollapsePreferences,
   readHomeViewPreferences,
   saveHomeCollapsePreferences,
@@ -388,7 +387,7 @@ import {
   type HomeViewPreferencePatch,
   type HomeViewPreferences,
 } from '@/session/homeViewPreferenceStore';
-import { useHomeDeviceSelectionSync } from '@/session/useHomeDeviceSelectionSync';
+import { useHomeDeviceSelectionCleanup, useHomeDeviceSelectionSync } from '@/session/useHomeDeviceSelectionSync';
 import { homeNavigationOwner, useHomeMode } from '@/session/useHomeMode';
 import {
   getCachedHomeListState,
@@ -862,6 +861,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   const resetDisplayOrder = useCallback(() => setDisplayOrderRevision(value => value + 1), [setDisplayOrderRevision]);
   const [error, setError] = useState<HomeConnectionError>(null);
   const [homeDirectoryRetryAttempt, setHomeDirectoryRetryAttempt] = useState(0);
+  const [completeRosterRoute, setCompleteRosterRoute] = useState<number | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const clearDirectoryBudget = useCallback(() => {
     const budget = directoryBudgetRef.current;
@@ -922,17 +922,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   }, [accountGeneration, clearDirectoryBudget, retireDirectoryBudget]);
   useEffect(() => () => clearDirectoryBudget(), [clearDirectoryBudget]);
   const restoredSelectionUnvalidatedRef = useRef(false);
-  const {
-    storedSelectedDeviceId,
-    selectedDeviceId,
-    selectedDeviceDeleted,
-    selectedDeviceScopeMismatch,
-    restoredDeviceName,
-    selectedDeviceWriteSeqRef,
-    selectDevice,
-    clearSelectedDeviceMemory,
-    applyInitialSelectedDevice,
-  } = useHomeDeviceSelectionSync({
+  const selection = useHomeDeviceSelectionSync({
     viewSession,
     preferenceOwnerRef,
     homeAuthOwner,
@@ -944,6 +934,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     homeDeviceDeletions,
     restoredSelectionUnvalidatedRef,
   });
+  const { selectedDeviceId, restoredDeviceName, selectedDeviceWriteSeqRef, selectDevice, applyInitialSelectedDevice } = selection;
   const [remoteHomeCollections, setRemoteHomeCollections] = useState<RemoteHomeCollection[]>([]);
   const [resourceCacheAccount, setResourceCacheAccount] = useState<number | null>(null);
   const remoteHomeCollectionsRef = useRef<RemoteHomeCollection[]>([]);
@@ -1897,6 +1888,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       const nextRosterState: HomeDeviceRosterState = directoryComplete ? 'complete' : 'partial';
       homeDeviceRosterPublisher.claim(accountGenerationAtStart, HOME_LIST_SUBSCRIPTION_OWNER);
       deviceRosterStateRef.current = nextRosterState;
+      setCompleteRosterRoute(directoryComplete ? relayRouteGenerationAtStart : null);
       setDevices(serverDevices);
       setDirectoryAuthoritative(directoryComplete && res.accountDirectory === true);
       setDeviceRosterState(nextRosterState);
@@ -3584,31 +3576,11 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     connectionStates: rawDeviceConnectionStates,
   });
   const inboxFooterLoading = (!initialHomeSettled || awaitingFirstListSync || indexedSearch.status === 'searching') && !connectionError;
-  const selectionRelayRoute = getSelfHostedRelayRouteGeneration();
-  const selectionAgentNetGeneration = getMobileAgentNetPreferences().generation;
-  useEffect(() => {
-    if (!storedSelectedDeviceId || selectedDeviceScopeMismatch || (!selectedDeviceDeleted && !initialHomeSettled)) return;
-    if (viewSession.read<string | null>('selectedDeviceId', null) !== storedSelectedDeviceId) return;
-    const isSelectionScopeCurrent = () => homeAuthOwner.accountId === homeCacheUserId
-      && isMobileAuthOwnerCurrent(homeAuthOwner)
-      && selectionRelayRoute === getSelfHostedRelayRouteGeneration()
-      && selectionAgentNetGeneration === getMobileAgentNetPreferences().generation;
-    if (!isSelectionScopeCurrent()) return;
-    if (!selectedDeviceDeleted && !listVisible) return;
-    const missing = selectedDeviceDeleted || home.selectedDeviceId === null;
-    let restoredUnavailable = false;
-    if (!missing && restoredSelectionUnvalidatedRef.current) {
-      const filter = home.deviceFilters.find((item) => item.deviceId === selectedDeviceId);
-      restoredUnavailable = !!filter && !canBrowseMobileHomeDevice(filter);
-      restoredSelectionUnvalidatedRef.current = false;
-    }
-    if (!missing && !restoredUnavailable) return;
-    clearSelectedDeviceMemory();
-    if (!selectedDeviceDeleted) {
-      void clearHomeDeviceSelection(homeAuthOwner.accountKey, storedSelectedDeviceId, isSelectionScopeCurrent, homeDeviceDirectoryScopeKey);
-    }
-  }, [clearSelectedDeviceMemory, home.deviceFilters, home.selectedDeviceId, homeAuthOwner, homeCacheUserId, homeDeviceDirectoryScopeKey, initialHomeSettled,
-    listVisible, selectedDeviceDeleted, selectedDeviceId, selectedDeviceScopeMismatch, selectionAgentNetGeneration, selectionRelayRoute, storedSelectedDeviceId, viewSession]);
+  useHomeDeviceSelectionCleanup({
+    selection, viewSession, homeAuthOwner, homeCacheUserId, homeDeviceDirectoryScopeKey,
+    home, initialHomeSettled, listVisible, restoredSelectionUnvalidatedRef,
+    completeRosterRoute: deviceRosterState === 'complete' && !directoryBudgetObservedExpired ? completeRosterRoute : null,
+  });
   const activeConnectionIssue = status !== 'online' && isBlockingConnectionIssue(connectionIssue)
     ? connectionIssue
     : null;
