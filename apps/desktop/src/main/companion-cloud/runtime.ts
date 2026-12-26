@@ -2138,7 +2138,7 @@ export function startCompanionCloud(input: {
       const forceRefresh = before === undefined;
       let resolvedClearedAt: number | null | undefined;
       const generation = roomHistoryGeneration;
-      const run = (async (): Promise<CompanionRoomHistoryResult | null> => {
+      const readRemoteHistory = async (): Promise<{ result: CompanionRoomHistoryResult | null; shouldCache: boolean }> => {
         const startMs = Date.now();
         const readRemote = () => readRemoteClearedAt(actor.id, forceRefresh, undefined, { failOnError: true })
           .then(value => { resolvedClearedAt = value; return value; });
@@ -2154,16 +2154,19 @@ export function startCompanionCloud(input: {
                 }, ROOM_HISTORY_READ_TIMEOUT_MS);
               }),
             ]);
-            if (!live() || localOnly(botId)) return null;
+            if (!live() || localOnly(botId)) return { result: null, shouldCache: false };
             if (generation === roomHistoryGeneration && cached.clearedAt === clearedAt && cacheMatches(cached)) {
-              return cached.result;
+              return { result: cached.result, shouldCache: false };
             }
           } catch (error) {
-            if (!live() || localOnly(botId)) return null;
+            if (!live() || localOnly(botId)) return { result: null, shouldCache: false };
             return {
-              messages: [],
-              incomplete: false,
-              failed: { teammateId: actor.externalId, teammateName: actor.name, code: errorCode(error) },
+              result: {
+                messages: [],
+                incomplete: false,
+                failed: { teammateId: actor.externalId, teammateName: actor.name, code: errorCode(error) },
+              },
+              shouldCache: false,
             };
           } finally {
             clearTimeout(timer);
@@ -2183,12 +2186,16 @@ export function startCompanionCloud(input: {
           timeoutMs: Math.max(0, ROOM_HISTORY_READ_TIMEOUT_MS - (Date.now() - startMs)),
           reportFailure: reportRoomScanFailure,
         });
-        if (!live() || localOnly(botId)) return null;
-        if (!result.failed && generation === roomHistoryGeneration && roomHistoryInFlight.get(actor.id)?.result === run) {
+        if (!live() || localOnly(botId)) return { result: null, shouldCache: false };
+        return { result, shouldCache: !result.failed };
+      };
+      const run = readRemoteHistory().then(({ result, shouldCache }) => {
+        if (shouldCache && result && !result.failed && generation === roomHistoryGeneration
+          && roomHistoryInFlight.get(actor.id)?.result === run) {
           roomHistoryCache.set(actor.id, { at: Date.now(), before, clearedAt: resolvedClearedAt ?? null, result });
         }
         return result;
-      })().finally(() => {
+      }).finally(() => {
         if (roomHistoryInFlight.get(actor.id)?.result === run) roomHistoryInFlight.delete(actor.id);
       });
       roomHistoryInFlight.set(actor.id, { before, clearedAt: undefined, result: run });
