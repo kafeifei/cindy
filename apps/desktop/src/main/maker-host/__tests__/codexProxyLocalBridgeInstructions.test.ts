@@ -137,6 +137,30 @@ describe('codex proxy local bridge instructions deduplication', () => {
         });
         expect(capturedBodies).toHaveLength(2);
         expect(capturedBodies[1]!.instructions).toBe(`BASE_PROMPT\n\n${productPrompt}`);
+
+        for (const includeNewline of [false, true]) {
+          const [title, detail] = productPrompt.split('\n');
+          const splitBody = {
+            ...alreadyPresentBody,
+            input: [{
+              type: 'message',
+              role: 'developer',
+              content: [
+                { type: 'input_text', text: includeNewline ? `${title}\n` : title },
+                { type: 'input_text', text: detail },
+              ],
+            }],
+          };
+          await decision!.localHandler!({
+            rawBody: Buffer.from(JSON.stringify(splitBody)),
+            parsedBody: splitBody,
+            ctx,
+            res: {} as never,
+          });
+          expect(capturedBodies.at(-1)!.instructions).toBe(
+            includeNewline ? 'BASE_PROMPT' : `BASE_PROMPT\n\n${productPrompt}`,
+          );
+        }
       } finally {
         mockState.handlePiProviderRequest.mockReset();
         host.unregister(sessionId);

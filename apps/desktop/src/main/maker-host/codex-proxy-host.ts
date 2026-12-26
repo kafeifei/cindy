@@ -1951,7 +1951,8 @@ function prepareLocalBridgeBody(opts: PrepareLocalBridgeBodyOptions): unknown {
       : typeof existing === 'string'
         ? existing
         : '';
-    if (!existingText.includes(opts.instructions) && !inputHasDeveloperInstructions(body, opts.instructions)) {
+    const textPartSeparator = opts.bridge === 'chat' ? '' : '\n\n';
+    if (!existingText.includes(opts.instructions) && !inputHasDeveloperInstructions(body, opts.instructions, textPartSeparator)) {
       body = {
         ...body,
         instructions: Array.isArray(existing)
