@@ -549,14 +549,162 @@ for (const release of [null, { version: '0.1.200', commit: '' }, { version: '', 
 
 test('Host SSH add creates the SSH directory for a first host on a fresh account', async t => {
   const f = await sshFixture(t);
+  const homeDir = path.dirname(f.sshDir);
   Object.assign(f.ports.directory, { captureLaunchFence: createReleasedSshLaunchFence(() => packagedRelease) });
   await fsp.rm(f.sshDir, { recursive: true, force: true });
+  await fsp.rm(path.join(homeDir, '.cindy'), { recursive: true, force: true });
   const added = await invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', {
     id: 'fresh', displayName: 'Fresh', hostname: 'fresh.invalid', user: 'someuser',
   }) as { host: unknown };
   assert.ok(added.host);
+  if (process.platform !== 'win32') {
+    assert.equal((await fsp.stat(f.sshDir)).mode & 0o777, 0o700);
+  }
   assert.match(await fsp.readFile(f.userConfig, 'utf8'), /Include/);
   assert.match(await fsp.readFile(f.managed, 'utf8'), /Host fresh/);
+});
+
+test('Host SSH add fails closed without creating the SSH directory or home directory', async t => {
+  const freshPayload = { id: 'fresh', displayName: 'Fresh', hostname: 'fresh.invalid', user: 'someuser' };
+  const exists = (target: string) => fs.existsSync(target);
+
+  {
+    const f = await sshFixture(t);
+    attachToPackagedHost(f, null);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+      error => code(error) === 'UNSUPPORTED_CAPABILITY');
+    assert.equal(exists(f.sshDir), false);
+  }
+
+  {
+    const f = await sshFixture(t);
+    const homeDir = path.dirname(f.sshDir);
+    attachToPackagedHost(f, null);
+    await fsp.rm(homeDir, { recursive: true, force: true });
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+      error => (error as { name?: unknown; reason?: unknown }).name === 'SshDirectoryWriteUnavailableError'
+        && (error as { reason?: unknown }).reason === 'unavailable');
+    assert.equal(exists(homeDir), false);
+    assert.equal(exists(f.sshDir), false);
+  }
+
+  {
+    const f = await sshFixture(t);
+    const homeDir = path.dirname(f.sshDir);
+    attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(homeDir, { recursive: true, force: true });
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+      error => (error as { name?: unknown; reason?: unknown }).name === 'SshDirectoryWriteUnavailableError'
+        && (error as { reason?: unknown }).reason === 'unavailable');
+    assert.equal(exists(homeDir), false);
+    assert.equal(exists(f.sshDir), false);
+  }
+
+  {
+    const f = await sshFixture(t);
+    attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
+    t.after(() => { child.kill(); });
+    await once(child, 'spawn');
+    const registry = path.join(f.h.root, '.dev-instances');
+    await fsp.mkdir(registry, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(path.join(registry, child.pid + '.json'), JSON.stringify({ pid: child.pid, userDataDir: f.h.root }));
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+      error => code(error) === 'UNSUPPORTED_CAPABILITY');
+    assert.equal(exists(f.sshDir), false);
+  }
+
+  {
+    const f = await sshFixture(t);
+    const { lockPath } = attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    const release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const held = withSshDirectoryWriterLock(async () => {
+      entered.resolve();
+      await release.promise;
+    }, { lockPath });
+    await entered.promise;
+    try {
+      await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+        error => code(error) === 'SSH_CONFIG_CONCURRENT_MODIFICATION');
+      assert.equal(exists(f.sshDir), false);
+    } finally {
+      release.resolve();
+      await held;
+    }
+  }
+
+  if (process.platform !== 'win32') {
+    const f = await sshFixture(t);
+    attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    const statfs = fs.statfsSync;
+    const mock = t.mock.method(fs, 'statfsSync', (file: fs.PathLike, options?: fs.StatFsOptions) => {
+      const value = statfs(file, options as never);
+      return { ...value, type: options?.bigint ? 0x6969n : 0x6969 };
+    });
+    try {
+      await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+        error => (error as { name?: unknown; reason?: unknown }).name === 'SshDirectoryWriteUnavailableError'
+          && (error as { reason?: unknown }).reason === 'unavailable');
+    } finally {
+      mock.mock.restore();
+    }
+    assert.equal(exists(f.sshDir), false);
+  }
+
+  {
+    const f = await sshFixture(t);
+    attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', { ...f.edit, id: 'fixture' }),
+      error => code(error) === 'ALREADY_EXISTS');
+    assert.equal(exists(f.sshDir), false);
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:update', 'ssh', f.edit),
+      error => (error as { name?: unknown; reason?: unknown }).name === 'SshDirectoryWriteUnavailableError'
+        && (error as { reason?: unknown }).reason === 'unavailable');
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:remove', 'ssh', { id: 'fixture' }),
+      error => (error as { name?: unknown; reason?: unknown }).name === 'SshDirectoryWriteUnavailableError'
+        && (error as { reason?: unknown }).reason === 'unavailable');
+    assert.equal(exists(f.sshDir), false);
+  }
+
+  if (process.platform !== 'win32') {
+    const f = await sshFixture(t);
+    attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    const missingTarget = path.join(path.dirname(f.sshDir), 'missing-ssh-target');
+    await fsp.symlink(missingTarget, f.sshDir);
+    await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+      error => (error as { name?: unknown; reason?: unknown }).name === 'SshDirectoryWriteUnavailableError'
+        && (error as { reason?: unknown }).reason === 'unavailable');
+    assert.equal((await fsp.lstat(f.sshDir)).isSymbolicLink(), true);
+    assert.equal(exists(missingTarget), false);
+  }
+
+  {
+    const f = await sshFixture(t);
+    attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    const mkdirSync = fs.mkdirSync;
+    const target = path.join(fs.realpathSync(path.dirname(f.sshDir)), path.basename(f.sshDir));
+    const mock = t.mock.method(fs, 'mkdirSync', (dir: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
+      if (path.resolve(String(dir)) === target) {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      }
+      return mkdirSync(dir, options as never);
+    });
+    try {
+      await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+        error => code(error) === 'SSH_CONFIG_IO_FAILED');
+    } finally {
+      mock.mock.restore();
+    }
+    assert.equal(exists(f.sshDir), false);
+  }
 });
 
 test('SSH host write contracts accept the settings page payloads and reply with the list host shape', () => {

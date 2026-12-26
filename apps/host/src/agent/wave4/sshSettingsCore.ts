@@ -1,5 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import path from 'node:path';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import {
   addManagedHostWithInclude,
   updateManagedHostFields,
@@ -14,6 +13,7 @@ import { isDeviceHost, type HostSnapshotWithPrefs } from '../../../../desktop/sr
 import { remoteConnectionFieldsChanged } from '../../../../desktop/src/main/remote-ssh/remoteSshReloadCore.js';
 import { captureSshConfigAdmission, normalizeAddInput } from '../../../../desktop/src/main/remote-ssh/sshDirectoryActionsCore.js';
 import { readSshHostPrefsSnapshot } from '../../../../desktop/src/main/remote-ssh/sshHostPrefsCore.js';
+import { isIpcError } from '../../../../desktop/src/shared/ipc-errors.js';
 import { requireObject, requireString, throwIpcError } from '../../../../desktop/src/main/utils/ipcValidate.js';
 import { checkSshDirectoryLocation, sshDirectoryPaths, SshDirectoryWriteUnavailableError,
   type withSshDirectoryWriteLease } from '../../ssh/directory-write-lease.js';
@@ -115,14 +115,7 @@ export function createSshSettingsMutator(ports: SshSettingsPorts, guards: { chec
     const input = change === 'remove' ? null : normalizeAddInput(raw, { allowIdentityFileUnchanged: change === 'update' });
     const original = pool.get(id);
     const target = captureSshConfigAdmission(guards.check, () => pool.get(id));
-    if (change === 'add') {
-      try {
-        mkdirSync(path.dirname(files.userConfig), { recursive: true, mode: 0o700 });
-      } catch {
-        throwIpcError('SSH_CONFIG_IO_FAILED', 'The SSH directory is unavailable');
-      }
-    }
-    const location = await checkSshDirectoryLocation(directory);
+    const location = await checkSshDirectoryLocation(directory, undefined, { allowMissingSshDir: change === 'add' });
     target();
     location.assertDeliveryCurrent();
     const { revision } = preferences();
@@ -166,6 +159,14 @@ export function createSshSettingsMutator(ports: SshSettingsPorts, guards: { chec
       publication = undefined;
       try {
         if (change === 'add' && config) {
+          if (location.sshDirMissing) {
+            try {
+              location.ensureSshDir(commit);
+            } catch (error) {
+              if (error instanceof SshDirectoryWriteUnavailableError || isIpcError(error)) throw error;
+              throwIpcError('SSH_CONFIG_IO_FAILED', 'The SSH directory is unavailable');
+            }
+          }
           await addManagedHostWithInclude(config, files.userConfig, files.managedConfig,
             commit, () => { locked.assertCurrent(); initial.verifyManaged(); }, initial.preparePublication);
         } else if (change === 'remove' || editConnection) {
