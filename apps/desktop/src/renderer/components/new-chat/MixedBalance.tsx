@@ -48,10 +48,22 @@ function MixedBalanceReader({ config, cacheKey, onChange }: {
   const signature = [...balances].map(([key, balance]) => `${key}\u0000${routeBalanceSignature(balance)}`).join('\u0001');
   const latest = useRef(balances);
   latest.current = balances;
+  const lastNonEmptyRef = useRef<{
+    owner: ReturnType<typeof getDataOwnerGeneration>;
+    cacheKey: string;
+  } | null>(null);
   useEffect(() => {
     const current = latest.current;
+    const currentOwner = getDataOwnerGeneration();
     if (current.size > 0) {
-      mixedBalancesCache.set(cacheKey, current, getDataOwnerGeneration());
+      lastNonEmptyRef.current = { owner: currentOwner, cacheKey };
+      mixedBalancesCache.set(cacheKey, current, currentOwner);
+    } else if (
+      lastNonEmptyRef.current?.owner === currentOwner
+      && lastNonEmptyRef.current.cacheKey === cacheKey
+    ) {
+      lastNonEmptyRef.current = null;
+      mixedBalancesCache.delete(cacheKey, currentOwner);
     }
     onChange(current);
   }, [signature, cacheKey, onChange]);

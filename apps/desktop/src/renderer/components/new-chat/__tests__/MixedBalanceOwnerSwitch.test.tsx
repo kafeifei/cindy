@@ -74,3 +74,56 @@ it('stops offering the previous config\'s mixed balance on the first frame after
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.every(left => left === null)).toBe(true);
 });
+
+it('clears the cached mixed balance when live balances become empty for the same owner and config', () => {
+  const seen: Array<number | null> = [];
+  function Probe() {
+    const lookup = useMixedBalanceLookup();
+    seen.push(lookup('provider-1')?.left ?? null);
+    return null;
+  }
+  const tree = () => (
+    <MixedBalanceProvider config={config} enabled>
+      <Probe />
+    </MixedBalanceProvider>
+  );
+
+  setDataOwnerGeneration('mixed-balance-empty-transition');
+  routeBalances.current = new Map([[standaloneBalanceKey('provider-1'), { left: 40 }]]);
+  const view = render(tree());
+  expect(seen.at(-1)).toBe(40);
+
+  routeBalances.current = new Map();
+  act(() => { view.rerender(tree()); });
+  expect(seen.at(-1)).toBeNull();
+
+  view.unmount();
+  seen.length = 0;
+  render(tree());
+  expect(seen.every(left => left === null)).toBe(true);
+});
+
+it('keeps the cached mixed balance while a remounted reader starts with empty balances', () => {
+  const seen: Array<number | null> = [];
+  function Probe() {
+    const lookup = useMixedBalanceLookup();
+    seen.push(lookup('provider-1')?.left ?? null);
+    return null;
+  }
+  const tree = () => (
+    <MixedBalanceProvider config={config} enabled>
+      <Probe />
+    </MixedBalanceProvider>
+  );
+
+  setDataOwnerGeneration('mixed-balance-warm-start');
+  routeBalances.current = new Map([[standaloneBalanceKey('provider-1'), { left: 40 }]]);
+  const first = render(tree());
+  expect(seen.at(-1)).toBe(40);
+  first.unmount();
+
+  routeBalances.current = new Map();
+  seen.length = 0;
+  render(tree());
+  expect(seen.at(-1)).toBe(40);
+});
