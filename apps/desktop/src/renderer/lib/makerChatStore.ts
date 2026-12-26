@@ -12266,7 +12266,6 @@ function remoteQueueEntry(record: RemoteOptimisticSendRecord, waiting = false): 
 function showRemoteQueueDelivery(
   sessionId: string, record: RemoteOptimisticSendRecord, delivery?: RemoteQueueDelivery,
 ): void {
-  // A discard dialog may still hold the delivery shown before a background check.
   record.autoCheckDelivery = delivery?.checking && record.autoRecheckUntil !== undefined
     ? record.localDelivery : undefined;
   record.localDelivery = delivery;
