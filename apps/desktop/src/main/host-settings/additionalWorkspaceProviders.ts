@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { getHostWorkspaceProviderSourceStore, commitHostWorkspaceProviderSources, type WorkspaceProviderSourceEntry } from '../hook-control/workspaceProviderSourceStore.js';
+import { getHostWorkspaceProviderSourceStore, type WorkspaceProviderSourceEntry } from '../hook-control/workspaceProviderSourceStore.js';
 import { SHARED_PREFS_CHANNEL } from '../hook-control/workspacePrefsStore.js';
+import { commitHostSharedProviderSources } from '../hook-control/sharedProjectPrefs.js';
 import { getHostHookPreferencesContext, notifyHostWorkspaceProviderSourcesChanged } from '../hook-control/ipc.js';
 import { readSettingsModelCatalog } from './catalog.js';
 import { captureSettingsModelGuard } from './additionalModels.js';
@@ -61,7 +62,7 @@ export const nativeWorkspaceProviderSettings = {
     });
     const kept = raw.value.entries.filter(row => !shared(row));
     const edited = [...new Set([...before.value.entries, ...desired].filter(row => !before.value.entries.some(old => settingsValuesEqual(old, row)) || !desired.some(next => settingsValuesEqual(next, row))).map(row => keys.get(row.workspaceId)?.workspace).filter((name): name is string => name !== undefined))];
-    const result = project(await commitHostWorkspaceProviderSources([...kept, ...entries], { ...options, assertCurrent }));
+    const result = project(await commitHostSharedProviderSources([...kept, ...entries], edited, { ...options, assertCurrent }));
     if (result.status !== 'ready') throw new HostSettingsError('UNREADABLE');
     let applicationFailed = false;
     try { options.assertCurrent?.(); notifyHostWorkspaceProviderSourcesChanged(edited); } catch { applicationFailed = true; }

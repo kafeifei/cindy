@@ -78,6 +78,7 @@ import {
   OFFICIAL_PREFS_CHANNELS,
   adoptReadyChannels,
   clearLegacyGlobalDefaultsOnce,
+  commitHostSharedProviderSource,
   getSharedProjectPref,
   listSharedProjectPrefs,
   projectSharedOntoChannel,
@@ -1373,8 +1374,12 @@ export function registerHookControlIpc(): void {
       }
       let entries: ReturnType<typeof setWorkspaceProviderSource>;
       try {
-        entries = setWorkspaceProviderSource(channel, teamId, workspace, providerId, agentDeviceId, modelGroup);
-        if (channel === 'shared') noteSharedPrefEdited(workspace);
+        if (channel === 'shared') {
+          await commitHostSharedProviderSource({ teamId, workspace, providerId, agentDeviceId, modelGroup });
+          entries = listWorkspaceProviderSources();
+        } else {
+          entries = setWorkspaceProviderSource(channel, teamId, workspace, providerId, agentDeviceId, modelGroup);
+        }
       } catch (err) {
         log.warn(
           `workspace provider source write failed: ${err instanceof Error ? err.message : String(err)}`,

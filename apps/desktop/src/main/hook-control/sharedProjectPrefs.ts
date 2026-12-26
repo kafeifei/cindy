@@ -8,6 +8,7 @@ import {
   OverrideSettingsError,
   type OverrideSettingsCommitOptions,
   type OverrideSettingsMutation,
+  type OverrideSettingsSnapshot,
   type OverrideSettingsState,
 } from '../maker-host/override-settings-file.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
@@ -159,7 +160,19 @@ function tightenSharedPermission(workspace: string, permissionMode: string | nul
   setSharedPrefOrigin(workspace, origin);
 }
 
+function recoverLegacyEditedProofs(): void {
+  if (!OFFICIAL_PREFS_CHANNELS.some((channel) => !isSharedPrefsAdopted(channel))) return;
+  const sourceSnap = getHostWorkspaceProviderSourceStore().inspect();
+  if (sourceSnap.status !== 'ready' || !sourceSnap.value.editedProofs) return;
+  for (const [workspace, proof] of Object.entries(sourceSnap.value.editedProofs)) {
+    if (getSharedPrefOrigin(workspace) === SHARED_PREF_EDITED) continue;
+    const route = findWorkspaceProviderRoute(sourceSnap.value.entries, SHARED_PREFS_CHANNEL, null, workspace);
+    if (proof === sharedEditProof(workspace, route)) setSharedPrefOrigin(workspace, SHARED_PREF_EDITED);
+  }
+}
+
 export function adoptReadyChannels(): HookPrefsChannel[] {
+  recoverLegacyEditedProofs();
   const adopted: HookPrefsChannel[] = [];
   for (const channel of OFFICIAL_PREFS_CHANNELS) {
     if (isWorkspacePrefsMigrated(channel) && adoptChannelPrefs(channel)) adopted.push(channel);
@@ -513,7 +526,7 @@ async function commitHostPrefsWithSources<T>(
   options: OverrideSettingsCommitOptions = {},
 ): Promise<{
   prefs: WorkspacePrefsStoreFile;
-  sources: WorkspaceProviderSourceStoreFile | null;
+  sources: (OverrideSettingsSnapshot<WorkspaceProviderSourceStoreFile> & { status: 'ready' }) | null;
   result: T;
 }> {
   const prefsStore = getHostWorkspacePrefsStore();
@@ -522,7 +535,7 @@ async function commitHostPrefsWithSources<T>(
     options.assertWritable?.();
     options.assertCurrent?.();
     let pendingSourceCommit: PendingSourceCommit | null = null;
-    let savedSources: WorkspaceProviderSourceStoreFile | null = null;
+    let savedSources: (OverrideSettingsSnapshot<WorkspaceProviderSourceStoreFile> & { status: 'ready' }) | null = null;
     let planResult!: T;
     let lockedRevision: string | undefined;
     let sourceConflict = false;
@@ -564,7 +577,7 @@ async function commitHostPrefsWithSources<T>(
                   publishPrefs();
                 },
               });
-              savedSources = saved.value;
+              savedSources = saved;
             } catch (error) {
               if (error instanceof OverrideSettingsError && error.code === 'CONFLICT') sourceConflict = true;
               throw error;
@@ -717,7 +730,71 @@ export async function commitHostSharedProviderSource(
     },
     options,
   );
-  return committed.sources?.entries ?? [];
+  return committed.sources?.value.entries ?? [];
+}
+
+export async function commitHostSharedProviderSources(
+  entries: WorkspaceProviderSourceEntry[],
+  editedWorkspaces: readonly string[],
+  options: OverrideSettingsCommitOptions = {},
+): Promise<OverrideSettingsSnapshot<WorkspaceProviderSourceStoreFile> & { status: 'ready' }> {
+  const { expectedRevision: expectedSourceRevision, ...commitOptions } = options;
+  const committed = await commitHostPrefsWithSources<void>(
+    (current, sourceStore) => {
+      const sourceSnap = sourceStore.inspect();
+      if (sourceSnap.status !== 'ready') throw new OverrideSettingsError('UNREADABLE');
+      if (expectedSourceRevision !== undefined && sourceSnap.revision !== expectedSourceRevision) {
+        throw new OverrideSettingsError('CONFLICT');
+      }
+      const nextEntries = entries.map((row) => ({
+        ...sourceSnap.value.entries.find(
+          (old) =>
+            old.channel === row.channel && old.teamId === row.teamId && old.workspace === row.workspace,
+        ),
+        ...row,
+      }));
+      const recovered = recoverEditedProofsInStore(
+        current.value,
+        sourceSnap.value.entries,
+        sourceSnap.value.editedProofs,
+      );
+      let nextPrefs = recovered.prefs;
+      let originChanged = false;
+      const nextProofs = { ...recovered.editedProofs };
+      for (const workspace of editedWorkspaces) {
+        const targetOrigin = editedOriginInStore(nextPrefs);
+        if ((nextPrefs.sharedOrigin?.[workspace] ?? null) !== targetOrigin) {
+          nextPrefs = withSharedPrefOriginInStore(nextPrefs, workspace, targetOrigin);
+          originChanged = true;
+        }
+        if (adoptionPendingInStore(nextPrefs)) {
+          const persistedOrigin = current.value.sharedOrigin?.[workspace] ?? null;
+          if (persistedOrigin !== SHARED_PREF_EDITED) {
+            const route = findWorkspaceProviderRoute(nextEntries, SHARED_PREFS_CHANNEL, null, workspace);
+            nextProofs[workspace] = sharedEditProof(workspace, route);
+          } else {
+            delete nextProofs[workspace];
+          }
+        }
+      }
+      const sourceCommit = buildSourceCommit(
+        sourceSnap.revision,
+        nextEntries,
+        nextProofs,
+        sourceSnap.value.editedProofs !== undefined,
+      );
+      const prefsChange: OverrideSettingsMutation<WorkspacePrefsStoreFile> =
+        !recovered.prefsChanged && !originChanged
+          ? {}
+          : nextPrefs.sharedOrigin
+            ? { set: { sharedOrigin: nextPrefs.sharedOrigin } }
+            : { clear: ['sharedOrigin'] };
+      return { prefsChange, sourceCommit, result: undefined };
+    },
+    commitOptions,
+  );
+  if (!committed.sources) throw new OverrideSettingsError('UNREADABLE');
+  return committed.sources;
 }
 
 export interface HostSharedSettleSnapshot {
