@@ -184,6 +184,7 @@ beforeEach(() => {
   hoisted.errorListeners.clear();
   hoisted.appended.length = 0;
   vi.clearAllMocks();
+  hoisted.nativeModule.availability.mockReset();
   onDeviceTesting.resetNativeModule(hoisted.nativeModule);
   spokenLocaleTesting.reset();
 });
@@ -290,6 +291,24 @@ describe('mobile hybrid voice modules', () => {
     await provider!.stop();
     expect(events[0]?.type).toBe('connected');
     expect(hoisted.nativeModule.cancelPcmTranscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks after an Android support check times out and prepares assets only once', async () => {
+    vi.useFakeTimers();
+    hoisted.nativeModule.availability
+      .mockResolvedValueOnce('unavailable')
+      .mockResolvedValueOnce('needsDownload');
+
+    warmOnDeviceSpeechAssets('zh-CN');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hoisted.nativeModule.prepareAssets).not.toHaveBeenCalled();
+
+    warmOnDeviceSpeechAssets('zh-CN');
+    warmOnDeviceSpeechAssets('zh-CN');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hoisted.nativeModule.availability).toHaveBeenCalledTimes(2);
+    expect(hoisted.nativeModule.prepareAssets).toHaveBeenCalledTimes(1);
+    expect(hoisted.nativeModule.prepareAssets).toHaveBeenCalledWith('zh-CN');
   });
 
   it('retries asset warmup after a transient native availability error without retrying confirmed unsupported locales', async () => {
