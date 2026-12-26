@@ -66,7 +66,6 @@ interface Precheck {
 }
 
 interface Claim {
-  // Transfer views expire after 30 minutes, but unresolved operations still need reconciliation.
   settledOperation?: Pick<NonNullable<ContributionTransferView['operation']>, 'status' | 'operationId'>;
   connection: symbol;
   registrationSignal: AbortSignal;
