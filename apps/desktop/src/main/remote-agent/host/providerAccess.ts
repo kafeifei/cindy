@@ -131,7 +131,6 @@ export function resolveSharedProviderId(
   if (providerId && !context.runtimeAxes) {
     return isAllowed(providerId) && views.some((view) => view.id === providerId) ? providerId : null;
   }
-  // Admission can throw on an unreadable limit, so exclude unrelated providers first.
   const candidates = views.filter(view =>
     (providerId ? view.id === providerId : providerOffersModel(view, model, kind)) && isAllowed(view.id));
   if (context.runtimeAxes) {
