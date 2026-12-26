@@ -167,7 +167,6 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
       const workspaceSync = createProjectWorkspaceSync({
         getStore: activeStore,
         loadCatalog: () => trackProjectSync(readImProjectCatalog(ports.readHiddenProjects)),
-        async registerDirectory() {},
         onSynced: result => {
           if (!activeStore()) return;
           connection.projectsChanged(result, { notify: Boolean(currentStore()) });

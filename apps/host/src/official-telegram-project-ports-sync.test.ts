@@ -125,3 +125,24 @@ test('removing a project with no official channel enabled clears its shared pref
   await syncImProjectWorkspaces();
   assert.equal(getSharedProjectPref('alpha').permissionMode, null);
 });
+
+test('personal IM keeps legacy project defaults until the directory enters the catalog', async t => {
+  const { client, projectDir, runtime, installed } = await createProjectSyncFixture(t, 'project-legacy-owner', {
+    initialAliases: ['alpha'], alias: 'beta',
+  });
+  await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, projectDir));
+  setSharedProjectPref('alpha', { permissionMode: 'plan' });
+  writeImChatSettings('feishu', 'cli_legacy', 'oc_bound', { projectDir }, 'Bound');
+
+  await syncImProjectWorkspaces();
+  assert.deepEqual(installed.projectWorkspaces(), { alpha: projectDir });
+  assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, false);
+  assert.equal(getSharedProjectPref('alpha').permissionMode, 'plan');
+  assert.equal(imChatProjectDefaults('feishu', 'cli_legacy', 'g/oc_bound', projectDir)?.permissionMode, 'plan');
+
+  await client.drizzle.insert(recentWorkdirs).values({ path: projectDir, lastUsedAt: Date.now() });
+  await syncImProjectWorkspaces();
+  assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, true);
+  assert.deepEqual(installed.projectWorkspaces(), { beta: projectDir });
+  assert.equal(getSharedProjectPref('beta').permissionMode, 'plan');
+});
