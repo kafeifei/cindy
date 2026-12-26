@@ -1,6 +1,7 @@
 import { parsePluginSessionFilter, type PluginSessionFilter } from '@cindy/maker-shared/mcp-apps';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { waitForSelfHostedRelayRoute } from '@/device-link/selfHostedRelayRouting';
 import { getHomeDeviceDirectoryScopeKey } from './homeDeviceDirectoryScope';
 import type { HomeListSortBy, HomeStatusFilter } from './homeListPriority';
 import type { HomeProjectOrder } from './homeProjectOrder';
@@ -88,6 +89,7 @@ export interface HomeViewPreferencePatch {
 }
 
 export async function readHomeViewPreferences(owner: string, deviceOwnerKey = ''): Promise<HomeViewPreferences> {
+  if (deviceOwnerKey) await waitForSelfHostedRelayRoute();
   const raw = await AsyncStorage.getItem(STORAGE_KEY);
   if (!raw) return emptyPreferences();
   try {

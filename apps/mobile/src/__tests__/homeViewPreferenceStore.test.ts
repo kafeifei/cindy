@@ -223,6 +223,57 @@ describe('homeViewPreferenceStore', () => {
     expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
     await expect(readHomeViewPreferences(OWNER, savedOwner)).resolves.toMatchObject({ selectedDevice: null });
   });
+
+  it('waits for the self-hosted relay route to finish loading before matching a saved device directory', async () => {
+    const { readHomeViewPreferences, saveHomeViewPreferences } =
+      await import('@/session/homeViewPreferenceStore');
+    const { getHomeDeviceDirectoryScopeKey } = await import('@/session/homeDeviceDirectoryScope');
+    const { setActiveSelfHostedRelay, setSelfHostedRelayLoading } =
+      await import('@/device-link/selfHostedRelayRouting');
+    const selectedDevice = { deviceId: 'relay-mac', name: 'Relay Mac' };
+    const savedOwner = 'global/owner-a';
+    const relay = {
+      relayId: 'relay-loading-test',
+      name: 'Relay Loading Test',
+      baseUrl: 'https://relay-loading-test.example.invalid',
+      credential: null,
+      signing: null,
+    };
+
+    try {
+      setActiveSelfHostedRelay(relay);
+      const relayDirectory = getHomeDeviceDirectoryScopeKey(savedOwner);
+      await saveHomeViewPreferences({
+        selectedDevice,
+        selectedDeviceOwner: savedOwner,
+        selectedDeviceDirectory: relayDirectory,
+      });
+
+      // Mirror syncOwner() resetting the active route while async relay storage loads.
+      setActiveSelfHostedRelay(null);
+      setSelfHostedRelayLoading(true);
+      const readPromise = readHomeViewPreferences(OWNER, savedOwner);
+      let settled = false;
+      void readPromise.finally(() => { settled = true; });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(settled).toBe(false);
+
+      setActiveSelfHostedRelay(relay);
+      setSelfHostedRelayLoading(false);
+      await expect(readPromise).resolves.toMatchObject({ selectedDevice });
+
+      // Once loading finishes on the official directory, the relay selection remains isolated.
+      setActiveSelfHostedRelay(null);
+      setSelfHostedRelayLoading(true);
+      const officialRead = readHomeViewPreferences(OWNER, savedOwner);
+      setSelfHostedRelayLoading(false);
+      await expect(officialRead).resolves.toMatchObject({ selectedDevice: null });
+    } finally {
+      setSelfHostedRelayLoading(false);
+      setActiveSelfHostedRelay(null);
+    }
+  });
   beforeEach(async () => {
     vi.clearAllMocks();
     store.clear();
