@@ -2454,7 +2454,6 @@ async function inspectAllPackagesServed(
     if (!joined.superseded && !joined.identityMismatch && Date.now() - joined.computedAt < reuseMs) return joined;
   }
   const identityAtStart = await inspectionIdentity();
-  // Either IPC can arrive first, and the skill scan may start after the command read finishes.
   const read = reuseMs === 0 ? options.paletteRead : undefined;
   const id = typeof read?.id === 'string' && read.id.length <= 64 ? read.id : undefined;
   if (read && id) {
