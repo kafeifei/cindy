@@ -1549,6 +1549,7 @@ export function ProviderConnectionDialog({
       initial?.id &&
       savedBaseline &&
       initial.runtimes[agent]?.headersState === 'configured' &&
+      Object.keys(requestHeaders).length === 0 &&
       authMode === 'apiKey' &&
       baseUrl.trim() === savedBaseline.baseUrl.trim() &&
       modelFetchCanReuseSavedCredentials(rf, savedBaseline, authMode),

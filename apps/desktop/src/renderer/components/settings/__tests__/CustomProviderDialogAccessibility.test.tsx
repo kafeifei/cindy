@@ -1647,7 +1647,7 @@ describe('ProviderConnectionDialog accessibility', () => {
     expect(document.body.textContent).not.toContain('configured-header-secret');
   });
 
-  it('does not reference the saved provider when an ad-hoc test changes the endpoint', async () => {
+  it.each(['endpoint', 'headers'])('does not reference the saved provider when an ad-hoc test changes the %s', async change => {
     const initial: CustomProviderConfig = {
       id: 'configured-headers-provider',
       name: 'Configured headers provider',
@@ -1669,17 +1669,23 @@ describe('ProviderConnectionDialog accessibility', () => {
     renderExpandedConnection(<ProviderConnectionDialog initial={initial} onSaved={vi.fn()} onClose={vi.fn()} />);
     await screen.findByText('settings.providers.custom.fields.apiKeySaved');
     await waitForInitialDialogFocus();
-    const baseUrl = screen.getByPlaceholderText(
-      'settings.providers.custom.fields.baseUrlPlaceholder',
-    );
-    await user.clear(baseUrl);
-    await user.type(baseUrl, 'https://changed.example.test/v1');
+    if (change === 'headers') {
+      await user.type(screen.getByPlaceholderText('settings.providers.custom.fields.headerNamePlaceholder'), 'X-Debug');
+      await user.type(screen.getByPlaceholderText('settings.providers.custom.fields.headerValuePlaceholder'), '1');
+    } else {
+      const baseUrl = screen.getByPlaceholderText('settings.providers.custom.fields.baseUrlPlaceholder');
+      await user.clear(baseUrl);
+      await user.type(baseUrl, 'https://changed.example.test/v1');
+    }
     await user.click(screen.getByRole('button', { name: 'settings.providers.custom.test.button' }));
 
     await waitFor(() => expect(testProviderConnection).toHaveBeenCalledOnce());
     expect(testProviderConnection.mock.calls[0]?.[0]).toMatchObject({
       kind: 'adhoc',
-      spec: expect.objectContaining({
+      spec: expect.objectContaining(change === 'headers' ? {
+        baseUrl: 'https://configured.example.test/v1',
+        headers: { 'X-Debug': '1' },
+      } : {
         baseUrl: 'https://changed.example.test/v1',
         apiKey: null,
       }),
