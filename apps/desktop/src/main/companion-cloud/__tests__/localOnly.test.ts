@@ -540,6 +540,35 @@ describe('turning a companion\'s cloud sync off and on', () => {
     expect((await t.runtime.readOwnRoomHistory('bot_mia'))?.messages).toEqual([]);
   });
 
+  it.each(['TIMEOUT', 'REQUEST_TIMEOUT'])('keeps earlier visible hits when the next search page fails with %s', async code => {
+    vi.useFakeTimers();
+    const baseMs = Date.parse('2026-08-10T00:00:00Z');
+    const t = setup({
+      handler: (route, method) => {
+        if (route === '/preferences' && method === 'GET') {
+          return code === 'TIMEOUT' ? [] : [{ key: 'companion.session-clear.v1', value: { clearedAtMs: baseMs + 49 }, revision: 1 }];
+        }
+        if (!route.includes('/conversations/room-other/search?')) return [];
+        if (route.includes('before=')) {
+          if (code === 'TIMEOUT') return new Promise(() => {});
+          throw new Error(code);
+        }
+        return Array.from({ length: 50 }, (_, i) => ({
+          id: String(50 - i), seq: String(50 - i), authorId: 'human', createdAt: new Date(baseMs + 50 - i).toISOString(),
+          content: [{ type: 'text', text: 'needle' }],
+        }));
+      },
+    });
+    t.actors.push({ id: 'actor-2', kind: 'bot', externalId: 'bot_other', name: 'Other', homeDeviceId: 'laptop' });
+    t.state.update('bot_other', 'actor-2', entry => { entry.roomId = 'room-other'; });
+
+    const pending = t.runtime.searchOwnRoom('bot_other', 'needle', {}, { timeoutMs: 100 });
+    await vi.advanceTimersByTimeAsync(100);
+    const result = await pending;
+    expect(result?.failed).toEqual([{ teammateId: 'bot_other', teammateName: 'Other', code }]);
+    expect(result?.hits.map(hit => hit.messageId)).toEqual(code === 'TIMEOUT' ? Array.from({ length: 50 }, (_, i) => String(50 - i)) : ['50']);
+  });
+
   it('bounds remote clear-boundary reads within the room search timeout and fails companions whose boundary cannot be read', async () => {
     vi.useFakeTimers();
     const baseMs = Date.parse('2026-08-10T00:00:00Z');

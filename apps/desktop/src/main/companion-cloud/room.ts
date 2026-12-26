@@ -175,13 +175,14 @@ export async function searchCompanionRooms(
   await Promise.all(companions.map(async companion => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
+    const hits: CompanionRoomSearchHit[] = [];
+    let clearedAt: number | null | undefined = companion.clearedAt ? undefined : null;
+    let clearedAtPromise: Promise<void> | undefined;
+    let hitLimit = false;
     const search = async () => {
       const roomId = await companion.room();
       if (done) return;
       let before: string | undefined;
-      const hits: CompanionRoomSearchHit[] = [];
-      let hitLimit = false;
-      let clearedAtPromise: Promise<number | null> | undefined;
       for (let pages = 0; !done; pages += 1) {
         if (pages === ROOM_SEARCH_PAGES) { hitLimit = true; break; }
         const params = new URLSearchParams({ q: query.slice(0, ROOM_SEARCH_QUERY_MAX), limit: String(ROOM_SEARCH_PAGE) });
@@ -197,29 +198,28 @@ export async function searchCompanionRooms(
             ...(view.attachments ? { attachments: view.attachments } : {}),
           });
           if (!clearedAtPromise && companion.clearedAt) {
-            clearedAtPromise = companion.clearedAt();
+            clearedAtPromise = companion.clearedAt().then(boundary => { clearedAt = boundary; });
             void clearedAtPromise.catch(() => {});
           }
         }
         if (rows.length < ROOM_SEARCH_PAGE) break;
         before = rows.at(-1)!.seq;
       }
-      if (done) return;
-      const clearedAt = clearedAtPromise ? await clearedAtPromise : null;
-      if (done) return;
-      if (hitLimit) result.incomplete = true;
-      for (const hit of hits) {
-        if (clearedAt === null || hit.createdAt > clearedAt) result.hits.push(hit);
-      }
     };
     try {
-      await Promise.race([search(), new Promise<never>((_, reject) => {
+      // A failed page can still leave usable hits if the boundary arrives before the deadline.
+      await Promise.race([search().finally(() => clearedAtPromise), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new RoomScanFailure('TIMEOUT')), options.timeoutMs ?? ROOM_SEARCH_TIMEOUT_MS);
       })]);
+      if (hitLimit) result.incomplete = true;
     } catch (error) {
       if (error instanceof RoomScanFailure) options.reportFailure?.('search', error.code);
       result.failed.push({ teammateId: companion.externalId, teammateName: companion.name, code: errorCode(error) });
     } finally { done = true; clearTimeout(timer); }
+    if (clearedAt === undefined) return;
+    for (const hit of hits) {
+      if (clearedAt === null || hit.createdAt > clearedAt) result.hits.push(hit);
+    }
   }));
   result.hits.sort((a, b) => b.createdAt - a.createdAt);
   return result;
