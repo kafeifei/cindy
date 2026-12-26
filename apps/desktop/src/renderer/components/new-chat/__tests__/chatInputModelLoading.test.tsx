@@ -1552,7 +1552,7 @@ describe('shared Antigravity project memory hint', () => {
     const previous = getMakerMemoryEnabled();
     try {
       setMakerMemoryEnabled(false);
-      render(<ChatInput {...common} sessionId={undefined} agentDeviceId={share}
+      render(<ChatInput {...common} sessionId={undefined} agentDeviceId={null}
         pluginEngines={{ engines: [], active: { providerId, deviceId: share, modelId: 'gemini' }, onSelect: vi.fn() }} />);
       expect(screen.queryByText(hint)).toBeNull();
       act(() => setMakerMemoryEnabled(true));
@@ -1565,6 +1565,8 @@ describe('shared Antigravity project memory hint', () => {
   });
 
   it.each([
+    ['bot without buddy metadata', { sessionSource: 'bot' }],
+    ['review', { sessionSource: 'review' }],
     ['buddy', { buddy: { id: 'buddy', name: 'Buddy' } }],
     ['dialogue', { workspaceKind: 'dialogue' as const }],
   ] as const)('excludes a %s session', (_, overrides) => {
@@ -1575,7 +1577,7 @@ describe('shared Antigravity project memory hint', () => {
 
   it('follows the draft selection and excludes local and same-account engines', () => {
     const draft = (deviceId?: string, provider = providerId) => (
-      <ChatInput {...common} sessionId={undefined} agentDeviceId={deviceId ?? null}
+      <ChatInput {...common} sessionId={undefined} agentDeviceId={null}
         pluginEngines={{ engines: [], active: { providerId: provider, deviceId, modelId: 'gemini' }, onSelect: vi.fn() }} />
     );
     const view = render(draft(share));

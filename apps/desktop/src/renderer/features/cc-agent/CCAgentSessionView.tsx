@@ -8039,6 +8039,7 @@ function CCAgentSessionContent({
                   runtimePending={session?.runtimePending}
                   sessionOrcaRole={session ? (session.orcaRole ?? null) : undefined}
                   sessionOrcaRemoteWorker={!!session?.orcaRemoteLead}
+                  sessionSource={session?.source}
                   workspaceKind={collabWorkspaceKind}
                   initialWorkingDir={session?.workingDir}
                   remoteHostId={session?.remoteHostId ?? null}

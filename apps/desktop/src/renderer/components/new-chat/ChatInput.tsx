@@ -650,6 +650,7 @@ interface ChatInputProps {
   allowBaselineRecovery?: boolean;
   allowManagedSourceSwitch?: boolean;
   silentSwitchTarget?: AgentKind;
+  sessionSource?: string | null;
   sessionOrcaRole?: string | null;
   readOnlySnapshot?: boolean;
   sessionOrcaRemoteWorker?: boolean;
@@ -994,6 +995,7 @@ export function ChatInput({
   allowBaselineRecovery = false,
   allowManagedSourceSwitch = false,
   silentSwitchTarget,
+  sessionSource,
   sessionOrcaRole,
   readOnlySnapshot,
   sessionOrcaRemoteWorker,
@@ -1562,9 +1564,14 @@ export function ChatInput({
       effort: pluginEngineSwitchIntent.effort ?? null,
     };
   }, [pluginEngineSwitchIntent, agentDeviceId, pluginEngines, pluginEngineChoiceLabel, t]);
-  const sharedPluginSelection = pluginEngineShareCatalogSkipped
+  // Drafts store the selected device on the plugin choice, independently of agentDeviceId.
+  const sharedPluginActive = sessionId
+    ? pluginEngineShareCatalogSkipped
+    : isProviderShareAgentDeviceId(pluginEngines?.active?.deviceId);
+  const sharedPluginSelection = sharedPluginActive
+    && (!sessionSource || sessionSource === 'desktop')
     && workspaceKind === 'project' && !buddy && deviceLinkDeviceId === null && !remoteHostId
-    ? pluginEnginePending ?? pluginEngineSession ?? pluginEngines?.active
+    ? (sessionId ? pluginEnginePending ?? pluginEngineSession : pluginEngines?.active)
     : null;
   const sharedPluginEngine = sharedPluginSelection && (
     'engine' in sharedPluginSelection
