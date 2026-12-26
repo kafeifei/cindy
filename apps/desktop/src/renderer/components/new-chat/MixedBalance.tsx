@@ -56,7 +56,6 @@ function MixedBalanceReader({ config, cacheKey, onChange }: {
     if (current.size > 0) {
       mixedBalancesCache.set(cacheKey, current, currentOwner);
     } else {
-      // 重开时加载中和组已删除都可能返回空表，等目录和账号池就绪再撤掉回填。
       if (!ready || !enginesSettled) return;
       mixedBalancesCache.delete(cacheKey, currentOwner);
     }
