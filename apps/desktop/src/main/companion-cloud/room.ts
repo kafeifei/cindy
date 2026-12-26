@@ -225,7 +225,7 @@ export async function searchCompanionRooms(
 }
 
 export const ROOM_HISTORY_READ_MAX_PAGES = 50;
-const ROOM_HISTORY_READ_TIMEOUT_MS = 8_000;
+export const ROOM_HISTORY_READ_TIMEOUT_MS = 8_000;
 
 export type CompanionRoomHistoryResult = {
   messages: CompanionTranscriptMessage[];
@@ -237,7 +237,13 @@ export type CompanionRoomHistoryResult = {
 
 export async function readCompanionRoomHistory(
   api: CompanionApi,
-  companion: { id: string; externalId: string; name: string; room: () => Promise<string> },
+  companion: {
+    id: string;
+    externalId: string;
+    name: string;
+    room: () => Promise<string>;
+    clearedAt?: () => Promise<number | null>;
+  },
   options: RoomScanOptions & { maxPages?: number; before?: string } = {},
 ): Promise<CompanionRoomHistoryResult> {
   const maxPages = options.maxPages ?? ROOM_HISTORY_READ_MAX_PAGES;
@@ -247,6 +253,13 @@ export async function readCompanionRoomHistory(
   const collected: CompanionTranscriptMessage[] = [];
   let incomplete = false;
   let snapshotBefore = options.before;
+  let clearedAt: number | null | undefined = companion.clearedAt ? undefined : null;
+  let clearedAtPromise: Promise<void> | undefined;
+  const ensureClearedAt = () => {
+    if (clearedAtPromise || !companion.clearedAt) return;
+    clearedAtPromise = companion.clearedAt().then(boundary => { clearedAt = boundary; });
+    void clearedAtPromise.catch(() => {});
+  };
   const read = async () => {
     let before = options.before;
     if (before === '0') return;
@@ -254,7 +267,7 @@ export async function readCompanionRoomHistory(
     for (let page = 0; !done; page += 1) {
       if (page === maxPages) {
         incomplete = true;
-        return;
+        break;
       }
       const rows = await readRoomPage(api, roomId, before);
       if (done) return;
@@ -265,13 +278,17 @@ export async function readCompanionRoomHistory(
         if (oldest === undefined || seq < oldest) oldest = seq;
         if (newest === undefined || seq > newest) newest = seq;
         const message = roomMessageView(row, companion.id);
-        if (message) collected.push(message);
+        if (message) {
+          collected.push(message);
+          ensureClearedAt();
+        }
       }
       if (before !== undefined && newest !== undefined && newest >= BigInt(before)) throw new RoomScanFailure('ROOM_HISTORY_STALLED');
       snapshotBefore ??= newest === undefined ? '0' : String(newest + 1n);
-      if (rows.length < PAGE || oldest === undefined) return;
+      if (rows.length < PAGE || oldest === undefined) break;
       before = String(oldest);
     }
+    if (clearedAtPromise) await clearedAtPromise;
   };
   try {
     await Promise.race([
@@ -280,8 +297,11 @@ export async function readCompanionRoomHistory(
         timer = setTimeout(() => reject(new RoomScanFailure('TIMEOUT')), timeoutMs);
       }),
     ]);
-    collected.sort(byMessageTime);
-    return { messages: collected, incomplete, failed: null, snapshotBefore: snapshotBefore ?? '0' };
+    const visible = clearedAt === null || clearedAt === undefined
+      ? collected
+      : collected.filter(message => message.createdAt > clearedAt!);
+    visible.sort(byMessageTime);
+    return { messages: visible, incomplete, failed: null, snapshotBefore: snapshotBefore ?? '0' };
   } catch (error) {
     if (error instanceof RoomScanFailure) options.reportFailure?.('read', error.code);
     return {

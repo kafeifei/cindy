@@ -614,6 +614,130 @@ describe('turning a companion\'s cloud sync off and on', () => {
     ]));
   });
 
+  it('reuses cached remote room history on snapshot paging, bounds slow clear-boundary reads, and fails closed when boundary read fails', async () => {
+    vi.useFakeTimers();
+    const baseMs = Date.parse('2026-08-10T00:00:00Z');
+    let prefMode: 'ok' | 'hang' | 'fail' = 'ok';
+    let prefReads = 0;
+    const row = (id: string, seq: number, at: number, text: string) => ({
+      id, seq: String(seq), authorId: 'human', createdAt: new Date(at).toISOString(), content: [{ type: 'text', text }],
+    });
+    const t = setup({
+      handler: (route, method) => {
+        if (route === '/preferences' && method === 'GET') {
+          prefReads += 1;
+          if (prefMode === 'fail') return Promise.reject(new Error('REQUEST_TIMEOUT'));
+          if (prefMode === 'hang') {
+            return new Promise((_, reject) => {
+              setTimeout(() => reject(new Error('REQUEST_TIMEOUT')), 15_000);
+            });
+          }
+          return [{ key: 'companion.session-clear.v1', value: { clearedAtMs: baseMs + 10_000 }, revision: 1 }];
+        }
+        if (route.includes('/conversations/room-other/messages?')) {
+          return [row('new', 2, baseMs + 11_000, 'new'), row('old', 1, baseMs + 9_000, 'old')];
+        }
+        return [];
+      },
+    });
+    t.actors.push({ id: 'actor-2', kind: 'bot', externalId: 'bot_other', name: 'Other', homeDeviceId: 'laptop' });
+    t.state.update('bot_other', 'actor-2', entry => { entry.roomId = 'room-other'; });
+
+    const first = await t.runtime.readOwnRoomHistory('bot_other');
+    expect(first).toMatchObject({ failed: null, snapshotBefore: '3' });
+    expect(first?.messages.map(m => m.id)).toEqual(['new']);
+    expect(prefReads).toBe(1);
+
+    prefMode = 'hang';
+    const cachedStart = Date.now();
+    const cached = await t.runtime.readOwnRoomHistory('bot_other', '3');
+    expect(Date.now() - cachedStart).toBe(0);
+    expect(cached).toEqual(first);
+    expect(prefReads).toBe(1);
+
+    const headStart = Date.now();
+    const headPending = t.runtime.readOwnRoomHistory('bot_other');
+    await vi.advanceTimersByTimeAsync(8_000);
+    const headTimedOut = await headPending;
+    expect(Date.now() - headStart).toBe(8_000);
+    expect(headTimedOut).toEqual({
+      messages: [],
+      incomplete: false,
+      failed: { teammateId: 'bot_other', teammateName: 'Other', code: 'TIMEOUT' },
+    });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    const expiredStart = Date.now();
+    const expiredPending = t.runtime.readOwnRoomHistory('bot_other', '3');
+    await vi.advanceTimersByTimeAsync(8_000);
+    const expiredTimedOut = await expiredPending;
+    expect(Date.now() - expiredStart).toBe(8_000);
+    expect(expiredTimedOut).toEqual({
+      messages: [],
+      incomplete: false,
+      failed: { teammateId: 'bot_other', teammateName: 'Other', code: 'TIMEOUT' },
+    });
+
+    prefMode = 'fail';
+    await vi.advanceTimersByTimeAsync(30_000);
+    const cold = setup({
+      handler: (route, method) => {
+        if (route === '/preferences' && method === 'GET') {
+          return Promise.reject(new Error('REQUEST_TIMEOUT'));
+        }
+        if (route.includes('/conversations/room-other/messages?')) {
+          return [row('new', 2, baseMs + 11_000, 'new'), row('old', 1, baseMs + 9_000, 'old')];
+        }
+        return [];
+      },
+    });
+    cold.actors.push({ id: 'actor-2', kind: 'bot', externalId: 'bot_other', name: 'Other', homeDeviceId: 'laptop' });
+    cold.state.update('bot_other', 'actor-2', entry => { entry.roomId = 'room-other'; });
+    const failedRead = await cold.runtime.readOwnRoomHistory('bot_other');
+    expect(failedRead).toEqual({
+      messages: [],
+      incomplete: false,
+      failed: { teammateId: 'bot_other', teammateName: 'Other', code: 'REQUEST_TIMEOUT' },
+    });
+  });
+
+  it('bounds remote clear-boundary reads when head cache is fresh and refreshes when boundary advances', async () => {
+    vi.useFakeTimers();
+    const baseMs = Date.parse('2026-08-10T00:00:00Z');
+    let clearAt = baseMs + 10_000;
+    let historyCalls = 0;
+    const row = (id: string, seq: number, at: number, text: string) => ({
+      id, seq: String(seq), authorId: 'human', createdAt: new Date(at).toISOString(), content: [{ type: 'text', text }],
+    });
+    const t = setup({
+      handler: (route, method) => {
+        if (route === '/preferences' && method === 'GET') {
+          return [{ key: 'companion.session-clear.v1', value: { clearedAtMs: clearAt }, revision: 1 }];
+        }
+        if (route.includes('/conversations/room-other/messages?')) {
+          historyCalls += 1;
+          return [row('new', 2, baseMs + 11_000, 'new'), row('old', 1, baseMs + 9_000, 'old')];
+        }
+        return [];
+      },
+    });
+    t.actors.push({ id: 'actor-2', kind: 'bot', externalId: 'bot_other', name: 'Other', homeDeviceId: 'laptop' });
+    t.state.update('bot_other', 'actor-2', entry => { entry.roomId = 'room-other'; });
+
+    const first = await t.runtime.readOwnRoomHistory('bot_other');
+    expect(first?.messages.map(m => m.id)).toEqual(['new']);
+    expect(historyCalls).toBe(1);
+
+    const unchanged = await t.runtime.readOwnRoomHistory('bot_other');
+    expect(unchanged).toEqual(first);
+    expect(historyCalls).toBe(1);
+
+    clearAt = baseMs + 20_000;
+    const cleared = await t.runtime.readOwnRoomHistory('bot_other');
+    expect(cleared?.messages).toEqual([]);
+    expect(cleared?.failed).toBeNull();
+  });
+
   it.each([false, true])('leaves a companion owned by another installation on this device untouched (clear = %s)', async clearCloud => {
     const installRecord = { installationId: 'install-b', deviceId: 'desk' };
     const profileRecord = { name: 'Mia' };

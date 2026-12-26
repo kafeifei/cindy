@@ -272,6 +272,52 @@ describe('reading companion room history for history tools', () => {
       vi.useRealTimers();
     }
   });
+
+  it('checks clearedAt inside timeoutMs, keeps snapshotBefore from all rows, skips it when empty, and fails closed on timeout or error', async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.fn();
+      const reportFailure = createRoomScanFailureReporter({ warn });
+      const { api } = fakeApi((route) => {
+        if (route.includes('room-a')) return [message(1, 1_000), message(2, 3_000)];
+        if (route.includes('room-b')) return [message(1, 1_000)];
+        if (route.includes('room-c')) return [];
+        if (route.includes('room-d')) return [message(1, 1_000)];
+        return [];
+      });
+
+      const clearedA = vi.fn(async () => 2_000);
+      const filtered = await readCompanionRoomHistory(api, { ...companion('a'), clearedAt: clearedA }, { timeoutMs: 50 });
+      expect(filtered).toMatchObject({ failed: null, snapshotBefore: '3' });
+      expect(filtered.messages.map(m => m.id)).toEqual(['m2']);
+      expect(clearedA).toHaveBeenCalledTimes(1);
+
+      const clearedC = vi.fn(async () => null);
+      const empty = await readCompanionRoomHistory(api, { ...companion('c'), clearedAt: clearedC }, { timeoutMs: 50 });
+      expect(empty).toMatchObject({ failed: null, snapshotBefore: '0', messages: [] });
+      expect(clearedC).not.toHaveBeenCalled();
+
+      const clearedB = vi.fn(() => new Promise<number | null>(() => {}));
+      const pending = readCompanionRoomHistory(api, { ...companion('b'), clearedAt: clearedB }, { timeoutMs: 50, reportFailure });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await pending).toEqual({
+        messages: [],
+        incomplete: false,
+        failed: { teammateId: 'bot_b', teammateName: 'b', code: 'TIMEOUT' },
+      });
+      expect(warn).toHaveBeenCalledExactlyOnceWith('Companion room scan failed', { operation: 'read', code: 'TIMEOUT' });
+
+      const clearedD = vi.fn(async () => { throw new Error('REQUEST_TIMEOUT'); });
+      const errored = await readCompanionRoomHistory(api, { ...companion('d'), clearedAt: clearedD }, { timeoutMs: 50 });
+      expect(errored).toEqual({
+        messages: [],
+        incomplete: false,
+        failed: { teammateId: 'bot_d', teammateName: 'd', code: 'REQUEST_TIMEOUT' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('readRecentRoomMessages', () => {
