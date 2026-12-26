@@ -1,0 +1,358 @@
+// @vitest-environment jsdom
+import { act, createElement, StrictMode, useRef, useSyncExternalStore } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getMobileAuthOwner, setMobileAuthOwner, __testing as authOwnerTesting } from '@/auth/authOwnerGeneration';
+import {
+  getSelfHostedRelayRouteGeneration,
+  setActiveSelfHostedRelay,
+  setSelfHostedRelayLoading,
+  subscribeSelfHostedRelayRoute,
+  __testing as relayTesting,
+  type SelfHostedRelayRoute,
+} from '@/device-link/selfHostedRelayRouting';
+import { getHomeDeviceDirectoryScopeKey } from '@/session/homeDeviceDirectoryScope';
+import {
+  clearHomeDeviceSelection,
+  clearHomeViewPreferences,
+  saveHomeViewPreferences,
+} from '@/session/homeViewPreferenceStore';
+import { getHomeViewSession } from '@/session/homeViewSession';
+import { useHomeDeviceSelectionSync } from '@/session/useHomeDeviceSelectionSync';
+import { useMobileHomeFilterContext, type MobileHomeFilterContext } from '@/widgets/useMobileHomeFilterContext';
+
+const storage = vi.hoisted(() => new Map<string, string>());
+const emptyDeletions = new Set<string>();
+const emptyAliases = {};
+
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: {
+    getItem: vi.fn(async (key: string) => storage.get(key) ?? null),
+    setItem: vi.fn(async (key: string, value: string) => { storage.set(key, value); }),
+    removeItem: vi.fn(async (key: string) => { storage.delete(key); }),
+  },
+}));
+vi.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: () => ({ remove: () => undefined }),
+  },
+}));
+vi.mock('@/config/env', () => ({
+  DEVICE_LINK_API_BASE_URL: 'https://official.example.invalid',
+  getActiveMobileSessionRealm: () => 'global',
+  getOfficialDeviceLinkApiBaseUrl: () => 'https://official.example.invalid',
+  setDeviceLinkApiBaseOverride: vi.fn(),
+}));
+vi.mock('@/device-link/remoteResourceCache', () => ({
+  peekCachedCloudHome: () => undefined,
+  subscribeRemoteResourceCache: () => () => undefined,
+}));
+vi.mock('@/session/remoteProjectAliases', () => ({
+  useRemoteProjectAliases: () => emptyAliases,
+}));
+
+const ACCOUNT_ID = 'selection-sync-account';
+const PREF_OWNER = `user:${ACCOUNT_ID}`;
+const RELAY_A: SelfHostedRelayRoute = {
+  relayId: 'relay-a',
+  name: 'Relay A',
+  baseUrl: 'https://relay-a.example.invalid',
+  credential: null,
+  signing: null,
+};
+
+let root: Root | null = null;
+let homeState!: ReturnType<typeof useHomeDeviceSelectionSync>;
+let filterState!: MobileHomeFilterContext;
+let restoredUnvalidatedRef!: { current: boolean };
+
+function Harness({
+  hydrated = true,
+  onInitialCapture,
+}: {
+  hydrated?: boolean;
+  onInitialCapture?: (expected: { relayRouteGeneration: number; directoryScopeKey: string; writeSeq: number }) => void;
+}) {
+  const viewSession = getHomeViewSession();
+  const homeAuthOwner = getMobileAuthOwner();
+  const homeRelayRouteGeneration = useSyncExternalStore(
+    subscribeSelfHostedRelayRoute,
+    getSelfHostedRelayRouteGeneration,
+  );
+  const homeDeviceDirectoryScopeKey = getHomeDeviceDirectoryScopeKey(homeAuthOwner.accountKey);
+  const preferenceOwnerRef = useRef(PREF_OWNER);
+  const homeAccountGenerationRef = useRef(homeAuthOwner.generation);
+  const restoredSelectionUnvalidatedRef = useRef(false);
+  restoredUnvalidatedRef = restoredSelectionUnvalidatedRef;
+
+  homeState = useHomeDeviceSelectionSync({
+    viewSession,
+    preferenceOwnerRef,
+    homeAuthOwner,
+    homeCacheUserId: ACCOUNT_ID,
+    homeAccountGenerationRef,
+    homeRelayRouteGeneration,
+    homeDeviceDirectoryScopeKey,
+    homeViewPreferencesHydrated: hydrated,
+    homeDeviceDeletions: emptyDeletions,
+    restoredSelectionUnvalidatedRef,
+  });
+
+  filterState = useMobileHomeFilterContext({
+    enabled: true,
+    accountId: ACCOUNT_ID,
+    preferenceOwner: PREF_OWNER,
+    accountGeneration: homeAuthOwner.generation,
+  });
+
+  if (onInitialCapture) {
+    onInitialCapture({
+      relayRouteGeneration: homeRelayRouteGeneration,
+      directoryScopeKey: homeDeviceDirectoryScopeKey,
+      writeSeq: homeState.selectedDeviceWriteSeqRef.current,
+    });
+  }
+
+  return null;
+}
+
+async function mount(props: { hydrated?: boolean; strictMode?: boolean } = {}) {
+  const container = document.createElement('div');
+  root = createRoot(container);
+  const element = props.strictMode
+    ? createElement(StrictMode, null, createElement(Harness, { hydrated: props.hydrated }))
+    : createElement(Harness, { hydrated: props.hydrated });
+  await act(async () => {
+    root!.render(element);
+    await flushAsync();
+  });
+}
+
+async function flushAsync() {
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  storage.clear();
+  relayTesting.reset();
+  authOwnerTesting.reset();
+  await clearHomeViewPreferences();
+  setMobileAuthOwner(ACCOUNT_ID, 'global');
+});
+
+afterEach(async () => {
+  if (root) {
+    await act(async () => {
+      root!.unmount();
+    });
+    root = null;
+  }
+  relayTesting.reset();
+  authOwnerTesting.reset();
+  storage.clear();
+});
+
+it('keeps home selection and filter context aligned when switching away to a relay without the device and back to official', async () => {
+  const owner = getMobileAuthOwner();
+  const officialScope = getHomeDeviceDirectoryScopeKey(owner.accountKey);
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'dev-x', name: 'Mac X' },
+    selectedDeviceOwner: owner.accountKey,
+    selectedDeviceDirectory: officialScope,
+  });
+
+  await mount();
+  expect(homeState.selectedDeviceId).toBe('dev-x');
+  expect(filterState.preferences.selectedDevice).toEqual({ deviceId: 'dev-x', name: 'Mac X' });
+  expect(filterState.filtersActive).toBe(true);
+
+  await act(async () => {
+    setActiveSelfHostedRelay(RELAY_A);
+    await flushAsync();
+  });
+
+  expect(homeState.selectedDeviceId).toBeNull();
+  expect(filterState.preferences.selectedDevice).toBeNull();
+  expect(filterState.filtersActive).toBe(false);
+
+  const relayScope = getHomeDeviceDirectoryScopeKey(owner.accountKey);
+  await clearHomeDeviceSelection(owner.accountKey, 'dev-x', () => true, relayScope);
+
+  await act(async () => {
+    setActiveSelfHostedRelay(null);
+    await flushAsync();
+  });
+
+  expect(homeState.selectedDeviceId).toBe('dev-x');
+  expect(homeState.restoredDeviceName).toBe('Mac X');
+  expect(restoredUnvalidatedRef.current).toBe(true);
+  expect(filterState.preferences.selectedDevice).toEqual({ deviceId: 'dev-x', name: 'Mac X' });
+  expect(filterState.filtersActive).toBe(true);
+});
+
+it('keeps home selection and filter context aligned on a single relay switch when the same device id exists in both directories', async () => {
+  const owner = getMobileAuthOwner();
+  const officialScope = getHomeDeviceDirectoryScopeKey(owner.accountKey);
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'shared-x', name: 'Shared X' },
+    selectedDeviceOwner: owner.accountKey,
+    selectedDeviceDirectory: officialScope,
+  });
+
+  await mount();
+  expect(homeState.selectedDeviceId).toBe('shared-x');
+  expect(filterState.preferences.selectedDevice?.deviceId).toBe('shared-x');
+
+  await act(async () => {
+    setActiveSelfHostedRelay(RELAY_A);
+    await flushAsync();
+  });
+
+  expect(homeState.selectedDeviceId).toBeNull();
+  expect(filterState.preferences.selectedDevice).toBeNull();
+  expect(filterState.filtersActive).toBe(false);
+});
+
+it('preserves a legacy selection without directory across relay switches in both home and filter context', async () => {
+  const owner = getMobileAuthOwner();
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'legacy-x', name: 'Legacy X' },
+    selectedDeviceOwner: owner.accountKey,
+  });
+
+  await mount();
+  expect(homeState.selectedDeviceId).toBe('legacy-x');
+  expect(filterState.preferences.selectedDevice?.deviceId).toBe('legacy-x');
+
+  await act(async () => {
+    setActiveSelfHostedRelay(RELAY_A);
+    await flushAsync();
+  });
+
+  expect(homeState.selectedDeviceId).toBe('legacy-x');
+  expect(filterState.preferences.selectedDevice?.deviceId).toBe('legacy-x');
+});
+
+it('syncs a retained view session when the relay changed while home was unmounted', async () => {
+  const owner = getMobileAuthOwner();
+  const officialScope = getHomeDeviceDirectoryScopeKey(owner.accountKey);
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'dev-x', name: 'Mac X' },
+    selectedDeviceOwner: owner.accountKey,
+    selectedDeviceDirectory: officialScope,
+  });
+
+  await mount();
+  expect(homeState.selectedDeviceId).toBe('dev-x');
+
+  await act(async () => {
+    root!.unmount();
+    root = null;
+  });
+
+  setActiveSelfHostedRelay(RELAY_A);
+  await mount();
+  expect(homeState.selectedDeviceId).toBeNull();
+  expect(filterState.preferences.selectedDevice).toBeNull();
+  expect(filterState.filtersActive).toBe(false);
+});
+
+it('restores selection across relay switches under React StrictMode', async () => {
+  const owner = getMobileAuthOwner();
+  const officialScope = getHomeDeviceDirectoryScopeKey(owner.accountKey);
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'dev-strict', name: 'Strict Mac' },
+    selectedDeviceOwner: owner.accountKey,
+    selectedDeviceDirectory: officialScope,
+  });
+
+  await mount({ strictMode: true });
+  expect(homeState.selectedDeviceId).toBe('dev-strict');
+  expect(filterState.preferences.selectedDevice?.deviceId).toBe('dev-strict');
+
+  await act(async () => {
+    setActiveSelfHostedRelay(RELAY_A);
+    await flushAsync();
+  });
+  expect(homeState.selectedDeviceId).toBeNull();
+  expect(filterState.preferences.selectedDevice).toBeNull();
+
+  await act(async () => {
+    setActiveSelfHostedRelay(null);
+    await flushAsync();
+  });
+  expect(homeState.selectedDeviceId).toBe('dev-strict');
+  expect(filterState.preferences.selectedDevice?.deviceId).toBe('dev-strict');
+});
+
+it('does not let an in-flight relay preference read overwrite a manual selection', async () => {
+  const owner = getMobileAuthOwner();
+  const officialScope = getHomeDeviceDirectoryScopeKey(owner.accountKey);
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'dev-x', name: 'Mac X' },
+    selectedDeviceOwner: owner.accountKey,
+    selectedDeviceDirectory: officialScope,
+  });
+
+  await mount();
+  expect(homeState.selectedDeviceId).toBe('dev-x');
+
+  setSelfHostedRelayLoading(true);
+  await act(async () => {
+    setActiveSelfHostedRelay(RELAY_A);
+    await flushAsync();
+  });
+  await act(async () => {
+    setActiveSelfHostedRelay(null);
+    await flushAsync();
+  });
+
+  await act(async () => {
+    homeState.selectDevice('dev-manual');
+    setSelfHostedRelayLoading(false);
+    await flushAsync();
+  });
+
+  expect(homeState.selectedDeviceId).toBe('dev-manual');
+});
+
+it('skips a stale initial apply when the relay changed during startup and restores the active relay selection once hydrated', async () => {
+  const owner = getMobileAuthOwner();
+  setActiveSelfHostedRelay(RELAY_A);
+  const relayScope = getHomeDeviceDirectoryScopeKey(owner.accountKey);
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'relay-mac', name: 'Relay Mac' },
+    selectedDeviceOwner: owner.accountKey,
+    selectedDeviceDirectory: relayScope,
+  });
+  setActiveSelfHostedRelay(null);
+
+  let initialExpected: { relayRouteGeneration: number; directoryScopeKey: string; writeSeq: number } | undefined;
+  const container = document.createElement('div');
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(createElement(Harness, {
+      hydrated: false,
+      onInitialCapture: (expected) => { initialExpected ??= expected; },
+    }));
+    await flushAsync();
+  });
+
+  await act(async () => {
+    setActiveSelfHostedRelay(RELAY_A);
+    homeState.applyInitialSelectedDevice({ deviceId: 'stale-official', name: 'Official Mac' }, initialExpected!);
+    await flushAsync();
+  });
+  expect(homeState.selectedDeviceId).toBeNull();
+
+  await act(async () => {
+    root!.render(createElement(Harness, { hydrated: true }));
+    await flushAsync();
+  });
+  expect(homeState.selectedDeviceId).toBe('relay-mac');
+  expect(filterState.preferences.selectedDevice).toEqual({ deviceId: 'relay-mac', name: 'Relay Mac' });
+});

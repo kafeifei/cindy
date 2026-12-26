@@ -388,6 +388,7 @@ import {
   type HomeViewPreferencePatch,
   type HomeViewPreferences,
 } from '@/session/homeViewPreferenceStore';
+import { useHomeDeviceSelectionSync } from '@/session/useHomeDeviceSelectionSync';
 import { homeNavigationOwner, useHomeMode } from '@/session/useHomeMode';
 import {
   getCachedHomeListState,
@@ -920,9 +921,29 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     return budget.token;
   }, [accountGeneration, clearDirectoryBudget, retireDirectoryBudget]);
   useEffect(() => () => clearDirectoryBudget(), [clearDirectoryBudget]);
-  const [storedSelectedDeviceId, setSelectedDeviceId] = useRetainedHomeState<string | null>(viewSession, 'selectedDeviceId', null);
-  const selectedDeviceDeleted = storedSelectedDeviceId !== null && homeDeviceDeletions.has(storedSelectedDeviceId);
-  const selectedDeviceId = selectedDeviceDeleted ? null : storedSelectedDeviceId;
+  const restoredSelectionUnvalidatedRef = useRef(false);
+  const {
+    storedSelectedDeviceId,
+    selectedDeviceId,
+    selectedDeviceDeleted,
+    selectedDeviceScopeMismatch,
+    restoredDeviceName,
+    selectedDeviceWriteSeqRef,
+    selectDevice,
+    clearSelectedDeviceMemory,
+    applyInitialSelectedDevice,
+  } = useHomeDeviceSelectionSync({
+    viewSession,
+    preferenceOwnerRef,
+    homeAuthOwner,
+    homeCacheUserId,
+    homeAccountGenerationRef,
+    homeRelayRouteGeneration,
+    homeDeviceDirectoryScopeKey,
+    homeViewPreferencesHydrated,
+    homeDeviceDeletions,
+    restoredSelectionUnvalidatedRef,
+  });
   const [remoteHomeCollections, setRemoteHomeCollections] = useState<RemoteHomeCollection[]>([]);
   const [resourceCacheAccount, setResourceCacheAccount] = useState<number | null>(null);
   const remoteHomeCollectionsRef = useRef<RemoteHomeCollection[]>([]);
@@ -931,10 +952,8 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   selectedDeviceIdRef.current = active ? selectedDeviceId : null;
   const [searchOpen, setSearchOpen] = useRetainedHomeState(viewSession, 'searchOpen', false);
   const [searchFilterOpen, setSearchFilterOpen] = useHomePopupState(false);
-  const [restoredDeviceName, setRestoredDeviceName] = useRetainedHomeState<string | null>(viewSession, 'restoredDeviceName', null);
   const viewPrefsTouchedRef = useRef(false);
   const leftHomeForSessionRef = useRef(false);
-  const restoredSelectionUnvalidatedRef = useRef(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useHomePopupState(false);
   const [chromeMenuOpen, setChromeMenuOpen] = useHomePopupState(false);
   const [accountSwitcherOpen, setAccountSwitcherOpen] = useHomePopupState(false);
@@ -2168,6 +2187,11 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       readHomeViewPreferences(preferenceOwnerRef.current, homeAuthOwner.accountKey),
       null,
     );
+    const expectedSelection = {
+      relayRouteGeneration: getSelfHostedRelayRouteGeneration(),
+      directoryScopeKey: homeDeviceDirectoryScopeKey,
+      writeSeq: selectedDeviceWriteSeqRef.current,
+    };
     const collapseRead = startBoundedStartupRead<HomeCollapsePreferences | null>(
       readHomeCollapsePreferences(preferenceOwnerRef.current),
       null,
@@ -2201,12 +2225,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       setProjectOrder(preferences.projectOrder);
       setManualProjectOrder(preferences.manualProjectOrder);
       setTaskListMode(preferences.taskListMode ?? 'tasks');
-      if (preferences.selectedDevice && homeAuthOwner.accountId === homeCacheUserId
-        && isMobileAuthOwnerCurrent(homeAuthOwner)) {
-        setSelectedDeviceId(preferences.selectedDevice.deviceId);
-        setRestoredDeviceName(preferences.selectedDevice.name);
-        restoredSelectionUnvalidatedRef.current = true;
-      }
+      applyInitialSelectedDevice(preferences.selectedDevice, expectedSelection);
     };
     void collapseRead.initial.then((initial) => {
       applyCollapse(initial.value);
@@ -3568,7 +3587,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   const selectionRelayRoute = getSelfHostedRelayRouteGeneration();
   const selectionAgentNetGeneration = getMobileAgentNetPreferences().generation;
   useEffect(() => {
-    if (!storedSelectedDeviceId || (!selectedDeviceDeleted && !initialHomeSettled)) return;
+    if (!storedSelectedDeviceId || selectedDeviceScopeMismatch || (!selectedDeviceDeleted && !initialHomeSettled)) return;
     if (viewSession.read<string | null>('selectedDeviceId', null) !== storedSelectedDeviceId) return;
     const isSelectionScopeCurrent = () => homeAuthOwner.accountId === homeCacheUserId
       && isMobileAuthOwnerCurrent(homeAuthOwner)
@@ -3584,13 +3603,12 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       restoredSelectionUnvalidatedRef.current = false;
     }
     if (!missing && !restoredUnavailable) return;
-    setSelectedDeviceId(null);
-    setRestoredDeviceName(null);
+    clearSelectedDeviceMemory();
     if (!selectedDeviceDeleted) {
       void clearHomeDeviceSelection(homeAuthOwner.accountKey, storedSelectedDeviceId, isSelectionScopeCurrent, homeDeviceDirectoryScopeKey);
     }
-  }, [home.deviceFilters, home.selectedDeviceId, homeAuthOwner, homeCacheUserId, homeDeviceDirectoryScopeKey, initialHomeSettled,
-    listVisible, selectedDeviceDeleted, selectedDeviceId, selectionAgentNetGeneration, selectionRelayRoute, storedSelectedDeviceId, viewSession]);
+  }, [clearSelectedDeviceMemory, home.deviceFilters, home.selectedDeviceId, homeAuthOwner, homeCacheUserId, homeDeviceDirectoryScopeKey, initialHomeSettled,
+    listVisible, selectedDeviceDeleted, selectedDeviceId, selectedDeviceScopeMismatch, selectionAgentNetGeneration, selectionRelayRoute, storedSelectedDeviceId, viewSession]);
   const activeConnectionIssue = status !== 'online' && isBlockingConnectionIssue(connectionIssue)
     ? connectionIssue
     : null;
@@ -4594,14 +4612,12 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       return;
     }
     viewPrefsTouchedRef.current = true;
-    restoredSelectionUnvalidatedRef.current = false;
-    setSelectedDeviceId(item.deviceId);
-    setRestoredDeviceName(null);
+    selectDevice(item.deviceId);
     setDeviceMenuOpen(false);
     void saveHomeViewPreferences({
       selectedDevice: item.deviceId ? { deviceId: item.deviceId, name: item.label } : null,
     });
-  }, []);
+  }, [selectDevice, saveHomeViewPreferences]);
 
   const openRemoteCollection = useStableCallback((collection: RemoteHomeCollection) => {
     openHomeRemoteCollection(collection, guardedPush);
@@ -5413,9 +5429,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
             return;
           }
           viewPrefsTouchedRef.current = true;
-          restoredSelectionUnvalidatedRef.current = false;
-          setSelectedDeviceId(item.deviceId);
-          setRestoredDeviceName(null);
+          selectDevice(item.deviceId);
           setDeviceMenuOpen(false);
           void saveHomeViewPreferences({
             selectedDevice: item.deviceId ? { deviceId: item.deviceId, name: item.label } : null,

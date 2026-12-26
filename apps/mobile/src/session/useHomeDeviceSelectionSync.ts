@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
+import { getMobileAuthOwner, isMobileAuthOwnerCurrent, type MobileAuthOwnerGeneration } from '@/auth/authOwnerGeneration';
+import { getSelfHostedRelayRouteGeneration } from '@/device-link/selfHostedRelayRouting';
+import { getHomeDeviceDirectoryScopeKey } from './homeDeviceDirectoryScope';
+import { readHomeViewPreferences } from './homeViewPreferenceStore';
+import { useRetainedHomeState, type HomeViewSession } from './homeViewSession';
+
+export const HOME_SELECTED_DEVICE_DIRECTORY_KEY = 'selectedDeviceDirectory';
+
+export function useHomeDeviceSelectionSync(input: {
+  viewSession: HomeViewSession;
+  preferenceOwnerRef: MutableRefObject<string>;
+  homeAuthOwner: MobileAuthOwnerGeneration;
+  homeCacheUserId: string;
+  homeAccountGenerationRef: MutableRefObject<number>;
+  homeRelayRouteGeneration: number;
+  homeDeviceDirectoryScopeKey: string;
+  homeViewPreferencesHydrated: boolean;
+  homeDeviceDeletions: ReadonlySet<string>;
+  restoredSelectionUnvalidatedRef: MutableRefObject<boolean>;
+}) {
+  const {
+    viewSession,
+    preferenceOwnerRef,
+    homeAuthOwner,
+    homeCacheUserId,
+    homeAccountGenerationRef,
+    homeRelayRouteGeneration,
+    homeDeviceDirectoryScopeKey,
+    homeViewPreferencesHydrated,
+    homeDeviceDeletions,
+    restoredSelectionUnvalidatedRef,
+  } = input;
+
+  const [storedSelectedDeviceId, setSelectedDeviceId] = useRetainedHomeState<string | null>(
+    viewSession,
+    'selectedDeviceId',
+    null,
+  );
+  const [storedSelectedDeviceDirectory, setSelectedDeviceDirectory] = useRetainedHomeState<string | null>(
+    viewSession,
+    HOME_SELECTED_DEVICE_DIRECTORY_KEY,
+    null,
+  );
+  const [restoredDeviceName, setRestoredDeviceName] = useRetainedHomeState<string | null>(
+    viewSession,
+    'restoredDeviceName',
+    null,
+  );
+  const writeSeqRef = useRef(0);
+
+  const selectedDeviceScopeMismatch = storedSelectedDeviceDirectory !== homeDeviceDirectoryScopeKey;
+  const selectedDeviceDeleted = storedSelectedDeviceId !== null && homeDeviceDeletions.has(storedSelectedDeviceId);
+  const selectedDeviceId = selectedDeviceDeleted || selectedDeviceScopeMismatch ? null : storedSelectedDeviceId;
+
+  const selectDevice = useCallback((deviceId: string | null) => {
+    writeSeqRef.current += 1;
+    restoredSelectionUnvalidatedRef.current = false;
+    setSelectedDeviceDirectory(getHomeDeviceDirectoryScopeKey(getMobileAuthOwner().accountKey));
+    setSelectedDeviceId(deviceId);
+    setRestoredDeviceName(null);
+  }, [restoredSelectionUnvalidatedRef, setRestoredDeviceName, setSelectedDeviceDirectory, setSelectedDeviceId]);
+
+  const clearSelectedDeviceMemory = useCallback(() => {
+    writeSeqRef.current += 1;
+    setSelectedDeviceId(null);
+    setRestoredDeviceName(null);
+  }, [setRestoredDeviceName, setSelectedDeviceId]);
+
+  const applyInitialSelectedDevice = useCallback((
+    selectedDevice: { deviceId: string; name: string } | null,
+    expected: {
+      relayRouteGeneration: number;
+      directoryScopeKey: string;
+      writeSeq: number;
+    },
+  ) => {
+    if (homeAuthOwner.accountId !== homeCacheUserId || !isMobileAuthOwnerCurrent(homeAuthOwner)) return;
+    if (getSelfHostedRelayRouteGeneration() !== expected.relayRouteGeneration) return;
+    if (getHomeDeviceDirectoryScopeKey(homeAuthOwner.accountKey) !== expected.directoryScopeKey) return;
+    if (writeSeqRef.current !== expected.writeSeq) return;
+    if (viewSession.read<string | null>(HOME_SELECTED_DEVICE_DIRECTORY_KEY, null) !== null) return;
+    setSelectedDeviceDirectory(expected.directoryScopeKey);
+    if (selectedDevice) {
+      setSelectedDeviceId(selectedDevice.deviceId);
+      setRestoredDeviceName(selectedDevice.name);
+      restoredSelectionUnvalidatedRef.current = true;
+    }
+  }, [
+    homeAuthOwner,
+    homeCacheUserId,
+    restoredSelectionUnvalidatedRef,
+    setRestoredDeviceName,
+    setSelectedDeviceDirectory,
+    setSelectedDeviceId,
+    viewSession,
+  ]);
+
+  useEffect(() => {
+    if (!homeViewPreferencesHydrated) return;
+    if (viewSession.read<string | null>(HOME_SELECTED_DEVICE_DIRECTORY_KEY, null) === homeDeviceDirectoryScopeKey) return;
+
+    const expectedAccountGeneration = homeAccountGenerationRef.current;
+    const expectedRelayRoute = homeRelayRouteGeneration;
+    const expectedDirectoryScopeKey = homeDeviceDirectoryScopeKey;
+    const expectedWriteSeq = writeSeqRef.current;
+    let cancelled = false;
+
+    setSelectedDeviceId(null);
+    setRestoredDeviceName(null);
+    restoredSelectionUnvalidatedRef.current = false;
+
+    void readHomeViewPreferences(preferenceOwnerRef.current, homeAuthOwner.accountKey).then(
+      (preferences) => {
+        if (cancelled) return;
+        if (homeAccountGenerationRef.current !== expectedAccountGeneration) return;
+        if (homeAuthOwner.accountId !== homeCacheUserId || !isMobileAuthOwnerCurrent(homeAuthOwner)) return;
+        if (getSelfHostedRelayRouteGeneration() !== expectedRelayRoute) return;
+        if (getHomeDeviceDirectoryScopeKey(homeAuthOwner.accountKey) !== expectedDirectoryScopeKey) return;
+        if (writeSeqRef.current !== expectedWriteSeq) return;
+        setSelectedDeviceDirectory(expectedDirectoryScopeKey);
+        if (preferences.selectedDevice) {
+          setSelectedDeviceId(preferences.selectedDevice.deviceId);
+          setRestoredDeviceName(preferences.selectedDevice.name);
+          restoredSelectionUnvalidatedRef.current = true;
+        }
+      },
+      () => undefined,
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    homeAccountGenerationRef,
+    homeAuthOwner,
+    homeCacheUserId,
+    homeDeviceDirectoryScopeKey,
+    homeRelayRouteGeneration,
+    homeViewPreferencesHydrated,
+    preferenceOwnerRef,
+    restoredSelectionUnvalidatedRef,
+    setRestoredDeviceName,
+    setSelectedDeviceDirectory,
+    setSelectedDeviceId,
+    viewSession,
+  ]);
+
+  return {
+    storedSelectedDeviceId,
+    selectedDeviceId,
+    selectedDeviceDeleted,
+    selectedDeviceScopeMismatch,
+    restoredDeviceName,
+    selectedDeviceWriteSeqRef: writeSeqRef,
+    selectDevice,
+    clearSelectedDeviceMemory,
+    applyInitialSelectedDevice,
+  };
+}
