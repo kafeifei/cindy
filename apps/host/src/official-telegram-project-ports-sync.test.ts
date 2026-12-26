@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { getActiveDataOwnerPushStamp, ownerScopedUserDataPath } from '../../desktop/src/main/appSessionState.js';
 import { createDbClientForHandle } from '../../desktop/src/main/localDb/client/createDbClientForHandle.js';
 import { clearCurrentDbClient, setCurrentDbClient } from '../../desktop/src/main/localDb/client/current.js';
-import { normalizeRecentWorkdirPath } from '../../desktop/src/main/localDb/ipc/recentWorkdirsCore.js';
+import { normalizeRecentWorkdirPath, removeRecentWorkdir } from '../../desktop/src/main/localDb/ipc/recentWorkdirsCore.js';
 import { projectAliases, recentWorkdirs } from '../../desktop/src/main/localDb/schema.js';
 import { configureSqliteVecExtPath } from '../../desktop/src/main/localDb/sqliteVecLoader.js';
 import { openOwnerDatabase } from '../../desktop/src/main/localDb/startupCore.js';
@@ -136,6 +136,19 @@ test('removing a project with no official channel enabled clears its shared pref
   runtime.officialSettings().store.setProviderEnabled('telegram', true);
   await syncImProjectWorkspaces();
   assert.equal(getSharedProjectPref('alpha').permissionMode, null);
+});
+
+test('the first personal IM sync respects an explicit registration removal', async t => {
+  const { client, projectDir, installed, events } = await createProjectSyncFixture(t, 'project-remove-before-sync', {
+    initialAliases: ['alpha'], alias: 'alpha',
+  });
+  assert.equal((await removeRecentWorkdir(projectDir, process.platform, undefined, client)).deleted, true);
+
+  await syncImProjectWorkspaces();
+
+  assert.deepEqual(await client.drizzle.select().from(recentWorkdirs), []);
+  assert.deepEqual(installed.projectWorkspaces(), {});
+  assert.deepEqual(events, []);
 });
 
 test('a revoked writer cannot register a legacy workspace', async t => {

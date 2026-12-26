@@ -28,7 +28,7 @@ import {
   dialogueWorkspaceRootDir, dialogueWorkspaceRoots, ensureDialogueWorkspaceDir,
 } from '../../desktop/src/main/localDb/dialogueWorkspace.js';
 import type { CurrentDbClientSnapshot } from '../../desktop/src/main/localDb/client/current.js';
-import { upsertRecentWorkdir } from '../../desktop/src/main/localDb/ipc/recentWorkdirsCore.js';
+import { registrationGeneration, upsertRecentWorkdir } from '../../desktop/src/main/localDb/ipc/recentWorkdirsCore.js';
 import { validateExistingLocalProjectDirectory, validateLocalProjectDirectory } from '../../desktop/src/main/projectDirectoryRoot.js';
 import { projectKeyComparisonKey } from '../../desktop/src/shared/projectKeys.js';
 import { sessions } from '../../desktop/src/main/localDb/schema.js';
@@ -116,6 +116,7 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
   const unsupportedRemote = async (): Promise<never> => {
     throwIpcError('UNSUPPORTED_CAPABILITY', 'Remote execution is unavailable');
   };
+  let migrationStart: ReturnType<typeof registrationGeneration> | undefined = registrationGeneration(ports.owner.client);
   let projectSync: ProjectWorkspaceSync | undefined;
   let initialProjectsSynced = false;
   let runtimeClosed = false;
@@ -183,6 +184,15 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
           if (catalog.isRemoved(lexical.workingDir)) return;
           const keyOf = (dir: string) => projectKeyComparisonKey(`local:${dir}`, process.platform) ?? dir;
           const key = keyOf(lexical.workingDir);
+          const removedSinceStart = () => {
+            let generation = migrationStart;
+            while (generation?.removal) {
+              if (keyOf(generation.removal.path) === key) return true;
+              generation = generation.removal.next;
+            }
+            return false;
+          };
+          if (removedSinceStart()) return;
           if (catalog.projects.some(project => keyOf(project.path) === key)) return;
           try {
             const physical = await validateExistingLocalProjectDirectory(lexical.workingDir);
@@ -194,8 +204,10 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
           }
           const check = () => {
             admission?.assertCurrent();
+            if (removedSinceStart()) throwIpcError('NOT_FOUND', 'Project removed');
             if (!catalog.isCurrent() || !activeStore()) throwIpcError('NOT_FOUND', 'Account changed');
           };
+          if (removedSinceStart()) return;
           check();
           const ownerStamp = getActiveDataOwnerPushStamp();
           if (!await upsertRecentWorkdir(lexical.workingDir, Date.now(), process.platform, ports.owner.client, check)) {
@@ -206,6 +218,7 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
           }
         },
         onSynced: result => {
+          migrationStart = undefined;
           if (!activeStore()) return;
           connection.projectsChanged(result, { notify: Boolean(currentStore()) });
         },
