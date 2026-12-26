@@ -1094,6 +1094,7 @@ function ModelSelectorContentView({
   recordRecentUsage = false,
   quickConfig,
   purpose,
+  localOnlyReason,
   allowHostOwnDevice = false,
   selectedFavoriteUid = null,
   onSessionFavoriteAnchorChange,
@@ -3603,7 +3604,9 @@ function ModelSelectorContentView({
             ].join('|')}
             query={query}
             narrowRows={narrowRows}
-            {...(hostClientMode && purpose !== 'remote-worker-default' ? { sourceBlockedReason } : {})}
+            {...(hostClientMode && purpose !== 'remote-worker-default' && localOnlyReason !== 'subagent-in-parent-task'
+              ? { sourceBlockedReason }
+              : {})}
             sizeFromCatalog={purpose !== 'chat' && !quickConfig}
             compactEffortLabelOf={unifiedCompactEffortLabel}
             selected={followSession?.active || pluginModels?.active
@@ -4330,6 +4333,7 @@ export function ModelSelector({
   recordRecentUsage = false,
   quickConfig,
   purpose,
+  localOnlyReason,
   allowHostOwnDevice = false,
   selectedFavoriteUid = null,
   onSessionFavoriteAnchorChange,
@@ -6398,7 +6402,7 @@ export function ModelSelector({
       {...(preferenceStore ? { preferenceStore } : {})}
       vendorKey={vendorKey}
       deviceId={deviceId}
-      {...(remoteAgent ? { remoteAgent } : { remoteAgent: undefined })}
+      {...(localOnlyReason ? { localOnlyReason } : { remoteAgent })}
       fallbackAgentDeviceId={agentDevice?.deviceId ?? null}
       excludeSubscriptionDirect={excludeSubscriptionDirect}
       excludeChatBridgedCodex={excludeChatBridgedCodex}

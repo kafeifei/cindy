@@ -21,6 +21,7 @@ import { refreshModelGroups } from '@/features/model-groups/modelGroupsClient';
 import { BuddyModelPanel } from '@/components/settings/BuddyModelPanel';
 import { CollaborationSection } from '@/components/settings/CollaborationSection';
 import { RemoteWorkerModelField } from '@/components/settings/RemoteWorkerModelField';
+import { SubagentModelSectionView } from '@/components/settings/SubagentModelSection';
 import * as settingsPluginEngines from '@/components/settings/useSettingsPluginEngines';
 import { BotModelChainEditor } from '@/features/bots/BotModelChainEditor';
 import type { BotModelRoute } from '../../shared/botModelChain';
@@ -7107,11 +7108,11 @@ describe('another computer in background service mode', () => {
     expect(onUnifiedSelect).not.toHaveBeenCalled();
   });
 
-  function setupHostGroup() {
+  function setupHostGroup(providerId = 'openai') {
     providerGroupsTesting.reset();
     const command = vi.fn(async ({ action }: { action?: string }) => action === 'list' ? {
-      openai: { strategy: 'balanced', autoSwitch: true, members: [
-        { kind: 'local', key: 'local', providerId: 'openai', agentDeviceId: null, limit: 4, weight: 1, paused: false },
+      [providerId]: { strategy: 'balanced', autoSwitch: true, members: [
+        { kind: 'local', key: 'local', providerId, agentDeviceId: null, limit: 4, weight: 1, paused: false },
       ] },
     } : {});
     vi.stubGlobal('electronAPI', {
@@ -7160,6 +7161,36 @@ describe('another computer in background service mode', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({
       agent: 'codex', model: name.toLowerCase(), effort: expect.any(String),
     }));
+  });
+
+  it('keeps the subagent model setting selectable when a local provider has a computer group', async () => {
+    const command = setupHostGroup('anthropic');
+    const setClaudeModel = vi.fn(async () => true);
+    render(
+      <SubagentModelSectionView
+        claudeCode={null}
+        claudeCodeProviderId={null}
+        codexSmartSubagentRouting={false}
+        claudeCustomized={false}
+        smartRoutingCustomized={false}
+        pending={false}
+        providersLoading={false}
+        claudeSourceDisconnected={false}
+        setClaudeModel={setClaudeModel}
+        resolveClaudeProviderId={(_modelId, providerId) => providerId}
+        resetClaude={vi.fn()}
+        resetSmartRouting={vi.fn()}
+        setSmartRouting={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole('button')[0]!);
+    await waitFor(() => expect(command).toHaveBeenCalled());
+    await act(async () => {});
+    await within(await screen.findByRole('listbox')).findByText('Opus 5');
+    const row = rowFor('Opus 5');
+    expect(row.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(row);
+    await waitFor(() => expect(setClaudeModel).toHaveBeenCalledWith('claude-opus-5', 'anthropic'));
   });
 
   it('blocks computer groups in non-chat model pickers too', async () => {
