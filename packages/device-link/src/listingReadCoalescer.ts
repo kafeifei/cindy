@@ -161,7 +161,6 @@ function mergeFreshRead(flight: ListingFlight, incoming: InvokePayload): void {
   const options = payload.args[1] as Record<string, unknown> | undefined;
   const next = incoming.args[1] as Record<string, unknown> | undefined;
   if (!options?.paletteRefreshId || options.paletteRefreshId === next?.paletteRefreshId) return;
-  // Across windows either paired inspection may predate the other caller's refresh.
   const merged = { ...options };
   delete merged.paletteRefreshId;
   flight.basePayload = { ...payload, args: [payload.args[0], merged] };

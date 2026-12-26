@@ -518,7 +518,6 @@ function loadPendingIpc<T extends { success: boolean }>(
   const existing = pending.get(key);
   if (existing && !forceReload) return existing.result;
   if (existing?.queuedLoad) {
-    // The other half of the earlier refresh may already have inspected the packages.
     existing.queuedLoad = load;
     return existing.result;
   }
