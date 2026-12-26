@@ -38,7 +38,11 @@ describe("预设推荐模型单一清单", () => {
       modelsUrl: "https://amr-link.open-design.ai/v1/models",
     };
     const runtimes = {
-      "claude-code": { ...endpoints, wireProtocol: "anthropic-messages" },
+      "claude-code": {
+        baseUrl: "https://amr-link.open-design.ai",
+        modelsUrl: endpoints.modelsUrl,
+        wireProtocol: "anthropic-messages",
+      },
       codex: { ...endpoints, wireProtocol: "openai-chat" },
       pi: { ...endpoints, wireProtocol: "openai-chat" },
     };
