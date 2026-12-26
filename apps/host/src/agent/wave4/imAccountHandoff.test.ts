@@ -598,7 +598,8 @@ async function createHandoffFixture(
       serialize: fn => fn(),
     });
     t.after(async () => {
-      if (gate.phase() === 'local') await gate.handover('cleanup', 99).catch(() => {});
+      if (gate.phase() === 'local') await gate.retireLocal();
+      assert.equal(gate.currentEpoch(), null);
     });
     return gate;
   }
