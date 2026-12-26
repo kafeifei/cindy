@@ -815,6 +815,30 @@ describe('plugin engines with accounts', () => {
     readUsageSpy.mockRestore();
   });
 
+  it('logs a redacted single-line error chain when bound BYOK notification fails', () => {
+    const ipc = register([dsh({ boundByokModels: { acme: ['deepseek-v4'] } })]);
+    ipc.remoteBoundByokChanged.mockImplementationOnce(() => {
+      throw new Error('notify\nfailed', {
+        cause: new AggregateError([
+          Object.assign(new Error('socket'), { code: 'ECONNRESET' }),
+          Object.assign(new Error('write'), { errno: -32 }),
+        ], 'transport Bearer privateToken123456'),
+      });
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      host.harnesses = [];
+      ipc.emitRegistryChange();
+      expect(warn).toHaveBeenCalledWith(
+        '[plugin-engines] failed to notify remote bound BYOK change',
+        expect.stringMatching(/notify failed.*transport.*ECONNRESET.*write.*-32/),
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('privateToken123456');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('notifies remote provider catalogs when a bound BYOK plugin engine changes without notifying non-BYOK plugin lists', async () => {
     const byokKey = '_ns__local__byok-acp:droid';
     const byokEngine = (extra: Partial<PluginHarness> = {}): PluginHarness => ({

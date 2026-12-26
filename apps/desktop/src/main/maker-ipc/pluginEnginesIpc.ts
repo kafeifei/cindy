@@ -3,6 +3,7 @@ import { getDeviceLinkInvokeContext, readDeviceLinkModelSelectionOrigin } from '
 import { hostSessionIdFor } from '../remote-agent/host/sessionIdentity.js';
 import type { IpcMainInvokeEvent } from 'electron';
 import { ACP_PERMISSION_MODES, supportsAcpAutoReview } from '@cindy/maker-core';
+import { redactDiagnosticText } from '@cindy/maker-shared/diagnostic-events';
 import {
   isAntigravityEngine,
   pluginEngineDefaultProviderName,
@@ -35,6 +36,7 @@ import {
   type PluginEnginePrefsInput,
   type PluginEngineView,
 } from '../../shared/pluginEngines.js';
+import { describeErrorChain } from '../utils/errorChain.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { isPluginTaskAgentDeviceId } from '../../shared/pluginTasks.js';
 import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
@@ -678,7 +680,7 @@ export function registerPluginEnginesIpc(opts: RegisterPluginEnginesIpcOpts): ()
       } catch (error) {
         console.warn(
           '[plugin-engines] failed to notify remote bound BYOK change',
-          error instanceof Error ? error.message : String(error),
+          redactDiagnosticText(describeErrorChain(error), 1024),
         );
       }
     }
