@@ -551,6 +551,34 @@ describe('remote provider file paths', () => {
     }
   });
 
+  it('keeps inner double-quote state after trailing backslashes in PowerShell and cmd single-quoted payloads', () => {
+    const { parent, workingDir, workspace } = setup();
+    const localParent = agentStyle(parent);
+    const localWork = agentStyle(workingDir);
+    const windowsWorkspace = new ExecutorWorkspace({
+      workingDir,
+      aliases: [
+        { from: 'C:/Agent/workspace', to: workingDir },
+        { from: 'C:/Agent', to: parent },
+      ],
+    });
+
+    expect(windowsWorkspace.mapCommand(`powershell -NoProfile -Command 'cd "C:\\Agent\\workspace\\"; Remove-Item -Recurse -Force "C:\\Agent"'`))
+      .toBe(`powershell -NoProfile -Command 'cd "${localWork}/"; Remove-Item -Recurse -Force "${localParent}"'`);
+    expect(windowsWorkspace.mapCommand(`powershell -NoProfile -Command 'Copy-Item "C:\\Agent\\workspace\\" "C:\\Agent\\workspace"'`))
+      .toBe(`powershell -NoProfile -Command 'Copy-Item "${localWork}/" "${localWork}"'`);
+    expect(windowsWorkspace.mapCommand(`powershell -NoProfile -Command 'cd "C:\\tmp\\"; Remove-Item -Recurse -Force "C:\\Agent"'`))
+      .toBe(`powershell -NoProfile -Command 'cd "C:\\tmp\\"; Remove-Item -Recurse -Force "${localParent}"'`);
+    expect(windowsWorkspace.mapCommand(`powershell -NoProfile -Command 'cd "C:\\tmp\\\\\\"; Remove-Item -Recurse -Force "C:\\Agent"'`))
+      .toBe(`powershell -NoProfile -Command 'cd "C:\\tmp\\\\\\"; Remove-Item -Recurse -Force "${localParent}"'`);
+    expect(windowsWorkspace.mapCommand(`cmd //c 'cd "C:\\tmp\\" && rd /s /q "C:\\Agent"'`))
+      .toBe(`cmd //c 'cd "C:\\tmp\\" && rd /s /q "${localParent}"'`);
+    expect(workspace.mapCommand(`powershell -NoProfile -Command 'Write-Output "a\`\`"; Remove-Item -Recurse -Force "${PARENT}"'`))
+      .toBe(`powershell -NoProfile -Command 'Write-Output "a\`\`"; Remove-Item -Recurse -Force "${localParent}"'`);
+    expect(workspace.mapCommand(`bash -c 'echo "a\\\\" "${SHADOW} copy"'`))
+      .toBe(`bash -c 'echo "a\\\\" "${agentStyle(path.join(parent, 'p copy'))}"'`);
+  });
+
   it('distinguishes a closing Bash backtick from a substitution appended to a quoted path', async () => {
     const { parent, workingDir, workspace, executor } = setup();
     const localRoot = agentStyle(workingDir);

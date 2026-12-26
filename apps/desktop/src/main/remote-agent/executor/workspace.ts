@@ -1379,6 +1379,7 @@ export class ExecutorWorkspace {
     const prefixes = aliasPrefixes(aliases, { escapedSeparators: true });
     type QuoteState = 'none' | 'single' | 'double';
     type InnerQuoteState = 'none' | 'single' | 'double';
+    type PayloadShell = 'none' | 'bash' | 'powershell' | 'cmd';
     type ScannerState = {
       pos: number;
       quote: QuoteState;
@@ -1393,6 +1394,7 @@ export class ExecutorWorkspace {
       nestedBacktick: boolean;
       payloadStart: number;
       payloadScript: boolean;
+      payloadShell: PayloadShell;
       shellPayload: boolean;
       opaqueNested: boolean;
     };
@@ -1410,59 +1412,59 @@ export class ExecutorWorkspace {
       }
     };
 
-    const isSubshellPayloadQuote = (segmentStart: number, quoteStart: number): boolean => {
-      if (quoteStart - segmentStart > 512) return false;
+    const subshellPayloadKind = (segmentStart: number, quoteStart: number): PayloadShell => {
+      if (quoteStart - segmentStart > 512) return 'none';
       let probe = quoteStart - 1;
       while (probe >= segmentStart && /\s/.test(command[probe])) probe -= 1;
-      if (probe < segmentStart || !/[cCkKrRdDmMnNoOaA:=]/.test(command[probe])) return false;
+      if (probe < segmentStart || !/[cCkKrRdDmMnNoOaA:=]/.test(command[probe])) return 'none';
       const { rest: before } = parseCommandPrefixes(command.slice(segmentStart, quoteStart));
-      if (!before) return false;
+      if (!before) return 'none';
       const trailingSpace = /\s$/.test(before);
       const tokens = before.trim().split(/\s+/);
-      if (tokens.length < 2) return false;
+      if (tokens.length < 2) return 'none';
       const exe = tokens[0];
-      if (/['";|&()<>]/.test(exe)) return false;
+      if (/['";|&()<>]/.test(exe)) return 'none';
       const base = exe.slice(Math.max(exe.lastIndexOf('/'), exe.lastIndexOf('\\')) + 1).toLowerCase();
       const last = tokens[tokens.length - 1];
       const middle = tokens.slice(1, -1);
       if (/^(?:ba|z|da|k|a)?sh(?:\.exe)?$/.test(base)) {
-        if (!trailingSpace || !/^-[a-zA-Z]*c$/.test(last)) return false;
+        if (!trailingSpace || !/^-[a-zA-Z]*c$/.test(last)) return 'none';
         for (let i = 0; i < middle.length; i += 1) {
           const tok = middle[i];
           if (tok === '-o' || tok === '+o') {
-            if (i + 1 >= middle.length || /['";|&()<>]/.test(middle[i + 1])) return false;
+            if (i + 1 >= middle.length || /['";|&()<>]/.test(middle[i + 1])) return 'none';
             i += 1;
             continue;
           }
           if (/^-(?:[a-bd-zA-Z]+|-[a-zA-Z0-9-]+)$/.test(tok)) continue;
-          return false;
+          return 'none';
         }
-        return true;
+        return 'bash';
       }
       if (/^(?:powershell|pwsh)(?:\.exe)?$/.test(base)) {
         const isCommandFlag = trailingSpace
           ? /^-(?:c|co|com|comm|comma|comman|command)$/i.test(last)
           : /^-(?:c|co|com|comm|comma|comman|command)[:=]$/i.test(last);
-        if (!isCommandFlag) return false;
+        if (!isCommandFlag) return 'none';
         for (let i = 0; i < middle.length; i += 1) {
           const tok = middle[i];
-          if (!/^-[a-zA-Z]+$/.test(tok)) return false;
-          if (/^-(?:f|fi|fil|file|c|co|com|comm|comma|comman|command)$/i.test(tok)) return false;
+          if (!/^-[a-zA-Z]+$/.test(tok)) return 'none';
+          if (/^-(?:f|fi|fil|file|c|co|com|comm|comma|comman|command)$/i.test(tok)) return 'none';
           if (i + 1 < middle.length && !middle[i + 1].startsWith('-')) {
-            if (/['";|&()<>]/.test(middle[i + 1])) return false;
+            if (/['";|&()<>]/.test(middle[i + 1])) return 'none';
             i += 1;
           }
         }
-        return true;
+        return 'powershell';
       }
       if (/^cmd(?:\.exe)?$/.test(base)) {
-        if (!/^\/\/?[ckr]$/i.test(last)) return false;
+        if (!/^\/\/?[ckr]$/i.test(last)) return 'none';
         for (const tok of middle) {
-          if (!/^\/\/?(?![ckr]\b)[a-zA-Z](?::[^\s;|&()'"]*)?$/i.test(tok)) return false;
+          if (!/^\/\/?(?![ckr]\b)[a-zA-Z](?::[^\s;|&()'"]*)?$/i.test(tok)) return 'none';
         }
-        return true;
+        return 'cmd';
       }
-      return false;
+      return 'none';
     };
 
     const advanceState = (state: ScannerState, end: number): void => {
@@ -1522,20 +1524,24 @@ export class ExecutorWorkspace {
         if (state.quote === 'none' && /[\s;|&()<>]/.test(char)) state.wordStart = i + 1;
         if (state.quote === 'none' && /[;|&(\n]/.test(char)) state.segmentStart = i + 1;
         if (dialect === 'bash' && state.quote === 'none' && char === "'") {
+          const payloadShell = subshellPayloadKind(state.segmentStart, i);
           state.quote = 'single';
           state.innerQuote = 'none';
           state.payloadDoubleQuote = false;
-          state.shellPayload = isSubshellPayloadQuote(state.segmentStart, i);
+          state.payloadShell = payloadShell;
+          state.shellPayload = payloadShell !== 'none';
           state.payloadStart = state.shellPayload ? i + 1 : 0;
           state.payloadScript = state.shellPayload;
           state.atWordStart = state.payloadScript;
           state.nestedBacktick = false;
           state.opaqueNested = false;
         } else if (state.quote === 'none' && char === '"') {
+          const payloadShell = subshellPayloadKind(state.segmentStart, i);
           state.quote = 'double';
           state.innerQuote = 'none';
           state.payloadDoubleQuote = false;
-          state.shellPayload = isSubshellPayloadQuote(state.segmentStart, i);
+          state.payloadShell = payloadShell;
+          state.shellPayload = payloadShell !== 'none';
           state.payloadStart = state.shellPayload ? i + 1 : 0;
           state.payloadScript = state.shellPayload;
           state.atWordStart = state.payloadScript;
@@ -1545,6 +1551,7 @@ export class ExecutorWorkspace {
           state.quote = 'none';
           state.innerQuote = 'none';
           state.payloadDoubleQuote = false;
+          state.payloadShell = 'none';
           state.shellPayload = false;
           state.payloadScript = false;
           state.nestedBacktick = false;
@@ -1553,6 +1560,7 @@ export class ExecutorWorkspace {
           state.quote = 'none';
           state.innerQuote = 'none';
           state.payloadDoubleQuote = false;
+          state.payloadShell = 'none';
           state.shellPayload = false;
           state.payloadScript = false;
           state.nestedBacktick = false;
@@ -1561,7 +1569,8 @@ export class ExecutorWorkspace {
           if (char === '\\' || char === '\x60') {
             if (dialect === 'bash' && char === '\x60' && state.payloadScript) state.nestedBacktick = !state.nestedBacktick;
             state.shellPayload = false;
-            if ((char === '\\' && (command[i + 1] === '\\' || command[i + 1] === '"'))
+            const backslashEscapes = state.payloadShell !== 'powershell' && state.payloadShell !== 'cmd';
+            if ((backslashEscapes && char === '\\' && (command[i + 1] === '\\' || command[i + 1] === '"'))
               || (char === '\x60' && (command[i + 1] === '\x60' || command[i + 1] === '"'))) {
               state.escaped = true;
             } else if (char === '\x60') {
@@ -1603,6 +1612,7 @@ export class ExecutorWorkspace {
       nestedBacktick: false,
       payloadStart: 0,
       payloadScript: false,
+      payloadShell: 'none',
       shellPayload: false,
       opaqueNested: false,
     };
@@ -1630,6 +1640,7 @@ export class ExecutorWorkspace {
         nestedBacktick: false,
         payloadStart: 0,
         payloadScript: false,
+        payloadShell: 'none',
         shellPayload: false,
         opaqueNested: false,
       };
