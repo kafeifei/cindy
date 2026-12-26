@@ -734,16 +734,16 @@ export function WorkerTeamView({
     && availableDevices.length === 0
     && !draft.members.some(({ values }) => values.executionDeviceId !== null)
     && !existingDeviceIds.some((deviceId) => deviceId !== null);
-  const addDevice = addDeviceId == null ? undefined : deviceById.get(addDeviceId);
+  const displayedDeviceById = new Map(displayedDevices.map((device) => [device.deviceId, device]));
+  const addDevice = addDeviceId == null ? undefined : displayedDeviceById.get(addDeviceId);
   const canKeepAddOpen = canAdd && (addDeviceId === null || (
     addDeviceId !== undefined && visibleIds.has(addDeviceId) && addDevice?.online === true && addDevice.supported
   ));
   useEffect(() => {
     if (addDeviceId !== undefined && !canKeepAddOpen) setAddDeviceId(undefined);
   }, [addDeviceId, canKeepAddOpen]);
-  const displayedDeviceIds = new Set(displayedDevices.map(({ deviceId }) => deviceId));
   const unavailableDevices: WorkerTeamDevice[] = [...visibleIds]
-    .filter((deviceId): deviceId is string => deviceId !== null && !displayedDeviceIds.has(deviceId))
+    .filter((deviceId): deviceId is string => deviceId !== null && !displayedDeviceById.has(deviceId))
     .map((deviceId) => ({
       deviceId, name: t('orca.rolePill.unknownDevice'), platform: null, supported: false, online: false,
     }));
@@ -1523,7 +1523,7 @@ export function WorkerTeamView({
                         identityReadOnlyReason={identityReadOnlyReason}
                         leadDeviceId={existingMemberHostId}
                         deviceName={existing.executionDeviceId
-                          ? deviceById.get(existing.executionDeviceId)?.name ?? t('orca.rolePill.unknownDevice') : localName}
+                          ? displayedDeviceById.get(existing.executionDeviceId)?.name ?? t('orca.rolePill.unknownDevice') : localName}
                         headingRef={editorHeadingRef} onReturn={() => returnToCanvas(existing.id)}
                         liveLeadSessionId={existingLeadSessionId}
                         onOpenSession={onOpenExistingMemberSession && (() => requestLeaveExisting(() => onOpenExistingMemberSession(existing.id)))} />

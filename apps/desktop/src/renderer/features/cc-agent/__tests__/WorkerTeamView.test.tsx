@@ -1462,6 +1462,52 @@ describe('team planner device layout', () => {
     expect(dialog.queryByRole('button', { name: archiveName })).toBeNull();
   });
 
+  it('keeps an open remote add-member popover during refresh and closes it if the device goes offline', () => {
+    setDataOwnerGeneration(ownerId);
+    const owner = getDataOwnerGeneration();
+    const remote = { deviceId: 'remote', name: 'Mini', platform: 'darwin', supported: true, online: true } as const;
+    const planner = (ready: boolean, online = true) => <Planner onSubmit={vi.fn()} limits={limitsWithRoom}
+      draftMemoryScope={workerTeamAppendDraftScope(owner, 'refresh-add-popover')}
+      devicesReady={ready} devices={ready ? [{ ...remote, online }] : []}
+      existingMembers={[{ id: 'member', name: 'Reviewer', executionDeviceId: remote.deviceId }]} />;
+    const view = render(planner(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Open planner' }));
+    const device = within(screen.getByRole('region', { name: remote.name }));
+    fireEvent.click(device.getByRole('button', { name: 'orca.teamView.addToComputer' }));
+    expect(screen.getByRole('dialog', { name: 'orca.teamView.addToComputer' })).toBeTruthy();
+
+    view.rerender(planner(false));
+    expect(screen.getByRole('dialog', { name: 'orca.teamView.addToComputer' })).toBeTruthy();
+
+    view.rerender(planner(true, false));
+    expect(screen.queryByRole('dialog', { name: 'orca.teamView.addToComputer' })).toBeNull();
+  });
+
+  it('keeps the selected existing remote member device name during refresh', () => {
+    setDataOwnerGeneration(ownerId);
+    const owner = getDataOwnerGeneration();
+    const remote = { deviceId: 'remote', name: 'Mini', platform: 'darwin', supported: true, online: true } as const;
+    const planner = (ready: boolean, devices: readonly WorkerTeamDevice[] = ready ? [remote] : []) => (
+      <Planner onSubmit={vi.fn()} limits={limitsWithRoom}
+        draftMemoryScope={workerTeamAppendDraftScope(owner, 'refresh-existing-device')}
+        devicesReady={ready} devices={[...devices]} initiallyEmpty
+        existingMembers={[{ id: 'member', name: 'Reviewer', executionDeviceId: remote.deviceId }]} />
+    );
+    const view = render(planner(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Open planner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reviewer' }));
+    const settings = within(screen.getByRole('complementary', { name: 'orca.teamView.memberSettings' }));
+    expect(settings.getByText(remote.name)).toBeTruthy();
+    expect(settings.queryByText('orca.rolePill.unknownDevice')).toBeNull();
+
+    view.rerender(planner(false));
+    expect(settings.getByText(remote.name)).toBeTruthy();
+    expect(settings.queryByText('orca.rolePill.unknownDevice')).toBeNull();
+
+    view.rerender(planner(true, []));
+    expect(settings.getByText('orca.rolePill.unknownDevice')).toBeTruthy();
+  });
+
   it('keeps real warnings and never reuses a valid card for a different draft during refresh', () => {
     const remote = { deviceId: 'remote', name: 'Mini', platform: 'darwin', supported: true, online: true } as const;
     const valid = { id: 'dev', values: { ...createWorkerDraft(false), selectedRole: 'developer', executionDeviceId: remote.deviceId } };
