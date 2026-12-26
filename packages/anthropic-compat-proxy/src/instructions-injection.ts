@@ -78,7 +78,6 @@ export function inputHasDeveloperInstructions(
       } else {
         continue;
       }
-      // Anthropic drops blank blocks before joining the remaining system text.
       if (textPartSeparator === '\n\n' && !text.trim()) continue;
       if (text.includes(productInstructions)) return true;
       textParts.push(text);
