@@ -54,8 +54,6 @@ async function internalAbsoluteLink(
   if (inside(root, raw)) return path.relative(root, raw);
   if (inside(realRoot, raw)) return path.relative(realRoot, raw);
   if (inside(logicalRoot, raw)) return undefined;
-  // During cutover the workspace may be absent or point at the new tree.
-  // Verify the approved alias at the stable bot directory instead.
   const name = path.basename(logicalRoot);
   for (let dir = path.resolve(raw); dir !== path.dirname(dir); dir = path.dirname(dir)) {
     if (path.relative(dir, path.join(path.dirname(dir), name)) !== '') continue;
