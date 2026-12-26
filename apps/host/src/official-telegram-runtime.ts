@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { getActiveDataOwnerPushStamp } from '../../desktop/src/main/appSessionState.js';
+import { RECENT_WORKDIRS_CHANGED_CHANNEL } from './agent/session-move.js';
 import { listHookAgentModels } from '../../desktop/src/main/hook-control/agentModels.js';
 import { createHookBindingStore } from '../../desktop/src/main/hook-control/bindings.js';
 import { createHookDispatcher, type HookDispatcherDeps } from '../../desktop/src/main/hook-control/dispatcher.js';
@@ -96,6 +98,7 @@ export function hostOfficialHookConnection(
 }
 
 export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntimePorts) {
+  const admission = ports.admission;
   const localLog = createLogger('host:official-hook-dispatch');
   const log = { info() {}, warn() { localLog.warn('Official hook dispatch operation failed'); } };
   const assertCurrent = () => {
@@ -190,11 +193,16 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
             localLog.warn('Skipping directory check during legacy IM project registration', { code });
           }
           const check = () => {
+            admission?.assertCurrent();
             if (!catalog.isCurrent() || !activeStore()) throwIpcError('NOT_FOUND', 'Account changed');
           };
           check();
+          const ownerStamp = getActiveDataOwnerPushStamp();
           if (!await upsertRecentWorkdir(lexical.workingDir, Date.now(), process.platform, ports.owner.client, check)) {
             throw new Error('Could not register the configured IM project');
+          }
+          if (catalog.isCurrent() && ports.isCurrent()) {
+            ports.publish({ type: 'plugin_push', channel: RECENT_WORKDIRS_CHANGED_CHANNEL, ownerStamp, payload: {} });
           }
         },
         onSynced: result => {
