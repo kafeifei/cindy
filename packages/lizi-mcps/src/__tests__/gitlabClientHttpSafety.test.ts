@@ -365,6 +365,28 @@ describe('GitlabClient.uploadProjectFile() redirect safety', () => {
 });
 
 describe('GitlabClient.request() end-to-end redirect safety', () => {
+  it.each([301, 302, 303])('preserves the createIssue POST on a same-host %i upgrade', async (status) => {
+    const location = 'https://gitlab.example.com/api/v4/projects/grp%2Fproj/issues';
+    const spy = vi
+      .fn<FetchImpl>()
+      .mockResolvedValueOnce(new Response(null, { status, headers: { location } }))
+      .mockImplementationOnce(async (_, init) =>
+        Response.json(init?.method === 'POST' ? { iid: 7 } : [{ iid: 1 }]),
+      );
+    const client = new GitlabClient({
+      token: 'SECRET-TOKEN',
+      baseUrl: 'http://gitlab.example.com',
+      projectPath: 'grp/proj',
+      fetchImpl: spy as unknown as typeof fetch,
+    });
+    await expect(client.createIssue({ title: 'example' })).resolves.toEqual({ iid: 7 });
+    const [url, init] = spy.mock.calls[1];
+    expect(url).toBe(location);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(JSON.stringify({ title: 'example' }));
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
+  });
+
   it('throws GitlabApiError on cross-host redirect, token not sent to evil host', async () => {
     const spy = vi.fn<FetchImpl>(async () =>
       new Response(null, {

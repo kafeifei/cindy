@@ -1083,6 +1083,7 @@ export class GitlabClient {
       },
       undefined,
       this.fetchImpl,
+      'fetch',
     );
     if (!res.ok) {
       const text = await res.text().catch(() => '');

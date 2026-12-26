@@ -46,6 +46,7 @@ export async function fetchWithSafeRedirect(
   init: RequestInit,
   maxRedirects = MAX_REDIRECTS,
   fetchImpl: typeof fetch = fetch,
+  redirectMethod: 'preserve' | 'fetch' = 'preserve',
 ): Promise<Response> {
   let current = new URL(url);
   let lastStatus = 0;
@@ -87,8 +88,9 @@ export async function fetchWithSafeRedirect(
     }
     const method = init.method?.toUpperCase() ?? 'GET';
     if (
-      ((res.status === 301 || res.status === 302) && method === 'POST') ||
-      (res.status === 303 && method !== 'GET' && method !== 'HEAD')
+      redirectMethod === 'fetch' &&
+      (((res.status === 301 || res.status === 302) && method === 'POST') ||
+        (res.status === 303 && method !== 'GET' && method !== 'HEAD'))
     ) {
       const headers = new Headers(init.headers);
       for (const name of ['Content-Encoding', 'Content-Language', 'Content-Location', 'Content-Type', 'Content-Length']) {
