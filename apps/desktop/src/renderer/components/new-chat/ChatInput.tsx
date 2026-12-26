@@ -1564,7 +1564,6 @@ export function ChatInput({
       effort: pluginEngineSwitchIntent.effort ?? null,
     };
   }, [pluginEngineSwitchIntent, agentDeviceId, pluginEngines, pluginEngineChoiceLabel, t]);
-  // Drafts store the selected device on the plugin choice, independently of agentDeviceId.
   const sharedPluginActive = sessionId
     ? pluginEngineShareCatalogSkipped
     : isProviderShareAgentDeviceId(pluginEngines?.active?.deviceId);
