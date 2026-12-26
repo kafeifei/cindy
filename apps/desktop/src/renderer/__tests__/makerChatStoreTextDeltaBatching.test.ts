@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sendReviewMessage } from '@/features/right-sidebar/plugins/review/reviewSender';
 import type { DesktopRemoteOutboxMessageRecord } from '../../main/maker-host/remoteOutboxStoreCore';
 import { handleInvoke, type DeviceLinkIpcDeps } from '../../main/device-link/ipc';
 import { persistedLocalAcpSessionId } from '../../main/maker-ipc/sessionBindingLifecycle';
@@ -856,7 +857,13 @@ describe('makerChatStore text delta batching', () => {
     if (!sidebar) expect(sessionService.update).toHaveBeenCalledWith(SESSION_ID, { sdkSessionId: 'sdk-live-1' });
   });
 
-  it.each([46703, 0])('applies a running Pi compaction snapshot (%s) through the event subscription', async (postTokens) => {
+  it.each([
+    { reason: 'manual', postTokens: 46_703 },
+    { reason: 'manual', postTokens: 0 },
+    { reason: 'threshold', postTokens: 46_703 },
+    { reason: 'threshold', postTokens: 0 },
+  ] as const)('keeps the Pi $reason compaction snapshot ($postTokens) when history arrives late', async ({ reason, postTokens }) => {
+    const running = reason === 'threshold';
     const logger = { trace: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() } as unknown as Logger;
     const ctx = createPiTranslateContext(logger);
     ctx.contextTokens = 579216;
@@ -872,17 +879,29 @@ describe('makerChatStore text delta batching', () => {
       await iterator.return?.();
     };
     try {
-      translatePiEvent({ type: 'agent_start' }, queue, ctx);
+      if (running) {
+        translatePiEvent({ type: 'agent_start' }, queue, ctx);
+        await deliver();
+        expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus.contextTokens).toBe(579216);
+      }
+      translatePiEvent({ type: 'compaction_start', reason }, queue, ctx);
       await deliver();
       expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus.contextTokens).toBe(579216);
-      translatePiEvent({ type: 'compaction_start', reason: 'threshold' }, queue, ctx);
-      translatePiEvent({ type: 'compaction_end', reason: 'threshold', result: {
+      const stale = Promise.withResolvers<Session>();
+      vi.mocked(sessionService.get).mockReturnValueOnce(stale.promise);
+      makerChatStore.ensureInitialMessages(SESSION_ID);
+      translatePiEvent({ type: 'compaction_end', reason, result: {
         tokensBefore: 579216, estimatedTokensAfter: postTokens,
       } }, queue, ctx);
       await deliver();
+      const reading = { contextTokens: postTokens, contextWindow: 272000, isRunning: running };
+      expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus).toMatchObject(reading);
+      stale.resolve({ agentKind: 'pi', contextTokens: 579216, contextWindow: 1_000_000, totalCostUsd: 3 } as Session);
+      await flushPromises();
       expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus).toMatchObject({
-        contextTokens: postTokens, contextWindow: 272000, isRunning: true,
+        ...reading, costUsd: 3,
       });
+      if (!running) return;
       translatePiEvent({ type: 'tool_execution_start', toolCallId: 'after-compact', toolName: 'read', args: { path: 'README.md' } }, queue, ctx);
       await deliver();
       expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus.isRunning).toBe(true);
@@ -891,6 +910,20 @@ describe('makerChatStore text delta batching', () => {
       queue.end();
       disposePiTranslateContext(ctx);
     }
+  });
+
+  it.each([0, 272_000])('restores history after an unknown Pi startup reading of 0/%i', async (contextWindow) => {
+    const pending = Promise.withResolvers<Session>();
+    vi.mocked(sessionService.get).mockReturnValueOnce(pending.promise);
+    makerChatStore.ensureInitialMessages(SESSION_ID);
+    onEvent?.({ sessionId: SESSION_ID, event: { type: 'status', source: 'pi', data: {
+      status: 'Working…', isRunning: true, tokenUsage: 0, contextTokens: 0, contextWindow,
+    } } });
+    pending.resolve({ agentKind: 'pi', contextTokens: 150_000, contextWindow: 272_000 } as Session);
+    await flushPromises();
+    expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus).toMatchObject({
+      contextTokens: 150_000, contextWindow: 272_000, isRunning: true,
+    });
   });
 
   it.each([false, true])('preserves restored usage through Pi startup statuses (already running=%s)', async (isRunning) => {
@@ -4197,6 +4230,40 @@ describe('makerChatStore text delta batching', () => {
     },
   );
 
+  it('loads the persisted Pi interrupted reply when returning to a task that failed in the background', async () => {
+    Object.assign(window.electronAPI, { hostClientMode: true });
+    vi.mocked(sessionService.get).mockResolvedValueOnce({
+      agentKind: 'pi', remoteHostId: null, sdkSessionId: null,
+      fastMode: false, contextTokens: 0, contextWindow: 0, totalCostUsd: 0,
+    } as Session);
+    await reloadHistory([errorTailUserRow]);
+    onDbMessageCreated?.({ sessionId: SESSION_ID, message: serverMessage({
+      id: 'partial-row', clientId: 'partial', sessionId: SESSION_ID, role: 'assistant', agentKind: 'pi',
+      content: 'The saved part', createdAt: '2026-10-16T00:00:02.000Z',
+      agentMeta: { turnCompleted: false },
+    }) });
+    const error = { ...persistedErrorRow('pi-error', 'Stream ended without finish_reason',
+      { reason: 'upstream-stream-interrupted' }, '2026-10-16T00:00:03.000Z'),
+      agentKind: 'pi' as const, agentMeta: null };
+    vi.mocked(messageService.aroundClientId).mockResolvedValueOnce([error]);
+    onEvent?.({ sessionId: SESSION_ID, event: {
+      type: 'error', source: 'pi', data: { isTerminal: true, errorInstanceId: 'current',
+        message: 'Stream ended without finish_reason', reason: 'upstream-stream-interrupted' },
+    } });
+    onErrorPersisted?.({ sessionId: SESSION_ID, persistId: 'pi-error', errorInstanceId: 'current' });
+    await flushPromises();
+    expect(makerChatStore.getSnapshot(SESSION_ID).errorPersistId).toBe('pi-error');
+    expect(makerChatStore.getSnapshot(SESSION_ID).liveErrorPersistedRow).toBeNull();
+
+    const dispose = makerChatStore.enterView(SESSION_ID);
+    await flushPromises();
+    const state = makerChatStore.getSnapshot(SESSION_ID);
+    expect(state.error).toBeTruthy();
+    expect(state.liveErrorPersistedRow?.clientId).toBe('pi-error');
+    expect(hasSavedPiInterruptedReply(state.messages, state.liveErrorPersistedRow ?? undefined)).toBe(true);
+    dispose();
+  });
+
   it('durably dismisses a restored legacy live error before a location record', async () => {
     const error = persistedErrorRow('legacy-timeout', 'upstream timed out');
     await reloadHistory([errorTailUserRow, error, errorTailLocationRow]);
@@ -6065,6 +6132,50 @@ describe('makerChatStore text delta batching', () => {
     expect(messages[0]?.isPendingPersist).toBeUndefined();
   });
 
+  it.each(['echo', 'discard', 'clear'])('settles remote review after %s', async scenario => {
+    remoteProjectsStore.pinSessionOrigin('device-1', SESSION_ID);
+    let clientId = '';
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    deviceLinkInvoke.mockImplementation(async (_, channel, args) => {
+      if (channel === 'maker:input:clear-session') return projection(SESSION_ID);
+      if (channel === 'maker:close-session') return undefined;
+      if (channel === 'maker:input:get-projection') return projection(SESSION_ID);
+      if (channel === 'maker:input:enqueue') {
+        clientId = (args[1] as AgentInputQueuedMessage).clientId;
+        if (scenario !== 'discard') {
+          await pending;
+          return projection(SESSION_ID);
+        }
+      }
+      throw new Error('[DEVICE_LINK_INVOKE_TIMEOUT] reply lost');
+    });
+    const settled = vi.fn();
+    let dispatch!: Promise<boolean>;
+    void sendReviewMessage(true, receipt => {
+      dispatch = makerChatStore.sendMessage(
+        SESSION_ID, 'review', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR, undefined, undefined, receipt,
+      );
+      return dispatch;
+    }).then(settled);
+    expect(await dispatch).toBe(true);
+    await flushPromises();
+    expect(clientId).toBeTruthy();
+    expect(settled).not.toHaveBeenCalled();
+    if (scenario === 'echo') {
+      emitDbMessageCreated({ clientId, role: 'user', content: 'review', createdAt: '2026-10-01T00:00:01Z' });
+    } else if (scenario === 'discard') {
+      const delivery = makerChatStore.getSnapshot(SESSION_ID).pendingQueue[0]?.remoteDelivery;
+      expect(delivery?.state).toBe('unconfirmed');
+      if (delivery?.state === 'unconfirmed') makerChatStore.discardRemotePendingMessage(SESSION_ID, clientId, delivery);
+    } else {
+      await makerChatStore.clearSession(SESSION_ID);
+    }
+    release();
+    await flushPromises();
+    expect(settled).toHaveBeenCalledWith(scenario === 'echo');
+  });
+
   it.each(['delete', 'structured miss', 'occupied projection', 'legacy miss', 'v1 retry', 'legacy history'] as const)(
     'keeps remote outbox FIFO and the original client ID on %s', async (scenario) => {
       remoteProjectsStore.pinSessionOrigin('device-1', SESSION_ID);
@@ -6213,7 +6324,7 @@ describe('makerChatStore text delta batching', () => {
 
   it.each([
     ['session is not active', { state: 'failed', refusal: 'taskInactive' }],
-    ['[PERMISSION_DENIED] Plugin engine input requires the Worker Lead computer', { state: 'failed', refusal: 'inputNotSupported' }],
+    ['[PERMISSION_DENIED] Plugin engine input requires the Worker Lead computer', { state: 'failed', refusal: 'pluginEngineLeadOnly' }],
     ['[PERMISSION_DENIED] The Host refused this window', { state: 'unconfirmed' }],
   ] as const)('keeps the next remote message waiting after %s', async (reason, expected) => {
     const sent: string[] = [];

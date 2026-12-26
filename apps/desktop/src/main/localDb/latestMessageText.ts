@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 
 import { extractText } from '../sessionTaskSummary.logic.js';
 
@@ -241,7 +241,7 @@ async function recentMessagesWithClearedAt(
   const db = getDbClient().drizzle;
   const conds = [
     eq(messages.sessionId, sessionId),
-    inArray(messages.role, ['user', 'assistant']),
+    sql`${messages.role} IN ('user', 'assistant')`,
     isNull(messages.rewindAt),
   ];
   if (clearedAt != null) conds.push(gt(messages.createdAt, clearedAt));
@@ -258,10 +258,7 @@ async function recentMessagesWithClearedAt(
       TITLE_MESSAGE_MAX_RAW_SCAN - scannedRawRows,
     );
     const cursorCond = cursor
-      ? or(
-          lt(messages.createdAt, cursor.createdAt),
-          and(eq(messages.createdAt, cursor.createdAt), lt(messageRowid, cursor.rowid)),
-        )
+      ? sql`(${messages.createdAt}, ${messageRowid}) < (${cursor.createdAt}, ${cursor.rowid})`
       : undefined;
     const rows = (await db
       .select({
@@ -342,6 +339,7 @@ export async function firstUserMessageWithClearedAt(
   const conds = [
     eq(messages.sessionId, sessionId),
     eq(messages.role, 'user'),
+    sql`${messages.role} IN ('user', 'assistant')`,
     isNull(messages.rewindAt),
   ];
   if (snapshotUpperRowid !== undefined) conds.push(lte(messageRowid, snapshotUpperRowid));
