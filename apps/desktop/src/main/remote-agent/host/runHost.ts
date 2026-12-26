@@ -2231,7 +2231,6 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         : payload.acceptsWorkspaceNames
           ? newWorkspaceSegments(controllerDir(run.controller), payload.workspace.workingDir, payload.workspace.platform)
           : LEGACY_WORKSPACE_SEGMENTS;
-      // The workspace container itself cannot hold an ancestor instruction.
       const needsDeeperLayout = payload.virtualWorkspace && payload.options.resumeSessionId && run.kind === 'claude-code'
         && payload.ancestorFiles.some((file) => (file.name === 'CLAUDE.md' || file.name === 'CLAUDE.local.md')
           && file.up >= preferredSegments.length && file.up < LEGACY_WORKSPACE_SEGMENTS.length);
