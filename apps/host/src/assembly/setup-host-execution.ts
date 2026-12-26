@@ -43,6 +43,11 @@ export function hostSetupExecutionSources(s: HostSkillSources, skills: {
     await joinSharedSkillPreparation(skills.prepare && (async () => { await skills.prepare?.(); }), 'setup-migration');
     const scanned = await runWithManagedSkillsRequestScope(() => scanAllSkills({ projects: [], requireComplete }, maker, skills.managedRoots(),
       builtInSkillDescriptors(getUserDataDir(), getAppDataDir())), { passiveListing: true });
+    if (scanned.sources.some(
+      source => source.scope === 'global' && source.kind === 'skill' && source.status.state === 'error',
+    )) {
+      throw Object.assign(new Error('Host skill scan failed'), { code: 'SKILL_SCAN_FAILED' });
+    }
     return scanned.skills;
   }
   return {
