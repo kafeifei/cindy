@@ -72,7 +72,11 @@ async function setup() {
 }
 
 describe('desktop plugin install roster timestamps', () => {
-  it('refreshes the installed list with the install time after a local share install', async () => {
+  it.each([
+    { failure: null, expectedCode: null },
+    { failure: 'EACCES', expectedCode: 'EACCES' },
+    { failure: 'private-value', expectedCode: 'UNKNOWN' },
+  ])('records the share install time even if refresh fails ($failure)', async ({ failure, expectedCode }) => {
     const { manager, notifications, install, broadcastGhostsChanged } = await setup();
     const file = await writeTestCindyPackage(path.join(directory, 'shared.cindy'), {
       schemaVersion: 3,
@@ -86,7 +90,7 @@ describe('desktop plugin install roster timestamps', () => {
     const warn = vi.fn();
     const factory = createGhostProductionCallbacks<{
       installLocalPluginSharePackage: (file: string, options: Record<string, unknown>) => Promise<InstalledGhost>;
-    }>({ functions: ['installLocalPluginSharePackage'] });
+    }>({ functions: ['warnGhostInstallRefreshFailure', 'installLocalPluginSharePackage'] });
     const installShare = factory({
       getGhostManager: () => manager,
       captureGhostMutationOwner: () => ({ mode: 'local', dataOwnerId: 'owner', generation: 1 }),
@@ -101,7 +105,9 @@ describe('desktop plugin install roster timestamps', () => {
       rejectUnauthorizedTokenBroker() {},
       throwInstallError: (value: { reason: string }) => { throw new Error(value.reason); },
       throwIpcError: (code: string) => { throw new Error(code); },
-      broadcastGhostsChanged,
+      broadcastGhostsChanged: failure ? () => {
+        throw Object.assign(new Error(file), { code: failure });
+      } : broadcastGhostsChanged,
       installedGhostStoragePart,
       log: { warn },
     }).installLocalPluginSharePackage;
@@ -113,6 +119,13 @@ describe('desktop plugin install roster timestamps', () => {
       assertCurrent() {},
     });
     const key = installedGhostStoragePart(ghost);
+    if (failure) {
+      expect(warn.mock.calls).toEqual([[
+        'failed to refresh plugin list after share installation', { errorCode: expectedCode },
+      ]]);
+      expect(readGhostActivityTimestampsById(manager.list()).get(key)?.installedAt).toEqual(expect.any(Number));
+      return;
+    }
     expect(warn).not.toHaveBeenCalled();
     expect(notifications).toHaveLength(2);
     expect(notifications[0]?.get(key)?.installedAt).toBeUndefined();
@@ -142,7 +155,7 @@ describe('desktop plugin install roster timestamps', () => {
         prompt: () => Promise<boolean>,
         assertCurrent: () => void,
       ) => Promise<void>;
-    }>({ functions: ['installRemoteGhostFile'] });
+    }>({ functions: ['warnGhostInstallRefreshFailure', 'installRemoteGhostFile'] });
     const installRemote = factory({
       parsePeerAttachmentRef: () => ({ size: 1 }),
       PLUGIN_MEMBER_UPLOAD_MAX_ARCHIVE_BYTES: 1024,
@@ -202,7 +215,7 @@ describe('desktop plugin install roster timestamps', () => {
         file: string,
         options: Record<string, unknown>,
       ) => Promise<{ action: string; ghost: InstalledGhost }>;
-    }>({ functions: ['installOrUpdateLocalGhostPackageFromForge'] });
+    }>({ functions: ['warnGhostInstallRefreshFailure', 'installOrUpdateLocalGhostPackageFromForge'] });
     const installForge = factory({
       getGhostManager: () => manager,
       rejectReservedGhostId() {},
@@ -266,7 +279,7 @@ describe('desktop plugin install roster timestamps', () => {
         file: string,
         options: Record<string, unknown>,
       ) => Promise<{ action: string; ghost: InstalledGhost }>;
-    }>({ functions: ['installOrUpdateLocalGhostPackageFromForge'] });
+    }>({ functions: ['warnGhostInstallRefreshFailure', 'installOrUpdateLocalGhostPackageFromForge'] });
     const installForge = factory({
       getGhostManager: () => manager,
       rejectReservedGhostId() {},

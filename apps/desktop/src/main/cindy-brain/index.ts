@@ -8887,6 +8887,14 @@ function syncForgeDebugIdentityConfirmation(
   }
 }
 
+function warnGhostInstallRefreshFailure(message: string, error: unknown): void {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  const errorCode = typeof code === 'string' && ['EACCES', 'EPERM', 'ENOENT', 'EIO', 'EMFILE', 'ENOTDIR'].includes(code)
+    ? code
+    : error instanceof SyntaxError ? 'SYNTAX_ERROR' : error instanceof TypeError ? 'TYPE_ERROR' : 'UNKNOWN';
+  log.warn(message, { errorCode });
+}
+
 export async function installOrUpdateLocalGhostPackageFromForge(
   cindyFilePath: string,
   expected: {
@@ -9092,8 +9100,8 @@ export async function installOrUpdateLocalGhostPackageFromForge(
             }
             try {
               broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
-            } catch {
-              log.warn('failed to refresh plugin list after forge installation');
+            } catch (error) {
+              warnGhostInstallRefreshFailure('failed to refresh plugin list after forge installation', error);
             }
           }
           return installedGhost;
@@ -9875,8 +9883,8 @@ export async function installLocalPluginSharePackage(file: string, options: {
     if (isSameGhostMutationOwner(owner)) {
       try {
         broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
-      } catch {
-        log.warn('failed to refresh plugin list after share installation');
+      } catch (error) {
+        warnGhostInstallRefreshFailure('failed to refresh plugin list after share installation', error);
       }
     }
     return installed;
@@ -9922,8 +9930,8 @@ async function installRemoteGhostFile(peer: string, attachment: string, target: 
         if (isSameGhostMutationOwner(owner)) {
           try {
             broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
-          } catch {
-            log.warn('failed to refresh plugin list after remote installation');
+          } catch (error) {
+            warnGhostInstallRefreshFailure('failed to refresh plugin list after remote installation', error);
           }
         }
       }
