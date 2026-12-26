@@ -7267,7 +7267,12 @@ interface ElectronAPI {
     }) => Promise<{ ok: true; runId: string; reviewerSessionId: string }>;
     listAgentCommands: (
       agentKind: 'claude-code' | 'codex' | 'pi',
-      params?: { sessionId?: string; allowManagedPiPackagePreview?: boolean },
+      params?: {
+        sessionId?: string;
+        allowManagedPiPackagePreview?: boolean;
+        forceReload?: boolean;
+        paletteRefreshId?: string;
+      },
     ) => Promise<{
       success: boolean;
       error?: string;
@@ -7282,6 +7287,7 @@ interface ElectronAPI {
         workingDir?: string;
         remoteHostId?: string;
         forceReload?: boolean;
+        paletteRefreshId?: string;
         sessionId?: string;
       },
     ) => Promise<{

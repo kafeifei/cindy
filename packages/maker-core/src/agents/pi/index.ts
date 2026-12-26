@@ -9076,6 +9076,7 @@ export class PiAgent extends BaseAgent {
       opts.includeManagedPiPackages && this.deps.resolvePiManagedPackageResources
         ? this.deps.resolvePiManagedPackageResources({
             palettePreview: opts.palettePreview,
+            paletteRefreshId: opts.paletteRefreshId,
             forceReload: opts.forceReload === true,
           }).catch(() => undefined)
         : undefined,

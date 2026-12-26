@@ -636,6 +636,7 @@ export interface AgentDeps {
     snapshotRoot?: string;
     startupTraceId?: string;
     palettePreview?: boolean;
+    paletteRefreshId?: string;
     forceReload?: boolean;
   }) => Promise<{
     extensions: string[];

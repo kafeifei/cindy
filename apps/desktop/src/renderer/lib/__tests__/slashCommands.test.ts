@@ -118,6 +118,18 @@ describe('loadAllCommands Learn fallback', () => {
   });
 });
 
+it('pairs forced Device Link Pi reads only within one refresh', async () => {
+  stubCommandLists({ success: true, skills: [] });
+  const invoke = vi.fn(async (_device: string, _channel: string, _args: [string, { paletteRefreshId?: string }]) =>
+    ({ success: true, commands: [], skills: [] }));
+  Object.assign(window.electronAPI, { deviceLink: { invoke } });
+  await loadAllCommands('pi', '/project', { forceReload: true }, 'task-computer');
+  await loadAllCommands('pi', '/project', { forceReload: true }, 'task-computer');
+  const ids = invoke.mock.calls.map(([, , args]) => args[1].paletteRefreshId);
+  expect(ids).toEqual([expect.any(String), ids[0], expect.any(String), ids[2]]);
+  expect(ids[0]).not.toBe(ids[2]);
+});
+
 describe('shared-task guest palette', () => {
   it('lists only this computer\'s Desktop commands instead of asking the host or this computer for its agent roster', async () => {
     stubCommandLists({ success: true, skills: [skill({ name: 'local-only' })] }, {

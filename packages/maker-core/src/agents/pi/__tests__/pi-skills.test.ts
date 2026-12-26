@@ -123,10 +123,12 @@ describe('PiAgent.listAgentSkills (filesystem discovery, no binary spawn)', () =
       includeManagedPiPackages: true,
       palettePreview: false,
       forceReload: true,
+      paletteRefreshId: 'paired',
     });
     expect(resolver.mock.calls[0]?.[0]).toMatchObject({
       palettePreview: false,
       forceReload: true,
+      paletteRefreshId: 'paired',
     });
   });
 });

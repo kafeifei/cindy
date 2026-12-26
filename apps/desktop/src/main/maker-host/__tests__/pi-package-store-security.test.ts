@@ -765,6 +765,23 @@ describe('Pi package executable-code boundary', () => {
     }
   });
 
+  it('shares one fresh inspection per forced palette pair in either order', async () => {
+    await createSkillOnlyPackage('npm:paired-refresh');
+    const store = await import('../pi-package-store.js');
+    const listSpawns = () => runtime.spawns.filter(({ args }) => args.includes('list')).length;
+    await store.resolveManagedPiPackageResources({ palettePreview: true });
+    const first = { forceReload: true, paletteRefreshId: 'first' };
+    await Promise.all([
+      store.listManagedPiPromptCommands(first),
+      store.resolveManagedPiPackageResources(first),
+    ]);
+    expect(listSpawns()).toBe(2);
+    const second = { forceReload: true, paletteRefreshId: 'second' };
+    await store.resolveManagedPiPackageResources(second);
+    await store.listManagedPiPromptCommands(second);
+    expect(listSpawns()).toBe(3);
+  });
+
   it('re-inspects for a forced resource resolution inside the palette window', async () => {
     const first = await createSkillOnlyPackage('npm:forced-resolution-first');
     const second = await createSkillOnlyPackage('npm:forced-resolution-second');
