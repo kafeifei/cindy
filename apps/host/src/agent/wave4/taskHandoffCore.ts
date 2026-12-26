@@ -128,7 +128,7 @@ async function settleDeviceRequest(request: TaskMigrationRequest, admission: Tas
     delivery();
     const projects = await taskProjects(scope, receiver, input.profile);
     delivery();
-    return { supported: true, deviceId: self, projects, agents: acpProviders.length ? ['acp'] : [], acpProviders };
+    return { supported: true, deviceId: self, projects, taskMove: true, agents: acpProviders.length ? ['acp'] : [], acpProviders };
   }
   if (request.action === 'preflight') {
     if (request.resources.repositoryBytes > maxRepository || request.resources.transcriptBytes) unsupported();

@@ -180,6 +180,7 @@ export function createTaskCopySource(input: {
         return {
           supported: true, deviceId: id,
           ...(view.copyEstimate && { copyEstimate: true }),
+          ...(view.taskMove === true && { taskMove: true }),
           ...(Array.isArray(view.agents) && { agents: view.agents.filter(agent => agent === 'acp') }),
           ...(Array.isArray(view.acpProviders) && { acpProviders: view.acpProviders }),
           ...(Array.isArray(view.projects) && { projects: view.projects.filter(item => typeof item === 'string') }),
@@ -204,7 +205,7 @@ export function createTaskCopySource(input: {
         const acpProviders = [...providers()];
         check();
         if (!link() || !source.version) return { ...local, copyEstimate: true };
-        return { ...local, copyEstimate: true, agents: acpProviders.length ? ['acp'] : [], acpProviders };
+        return { ...local, copyEstimate: true, taskMove: true, agents: acpProviders.length ? ['acp'] : [], acpProviders };
       }
       if (action.action === 'start' && (action.targetDeviceId === source.device || !source.version)) unsupported();
       if (action.action !== 'estimate' && action.action !== 'status' && action.action !== 'cancel' &&
