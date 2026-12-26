@@ -3033,7 +3033,6 @@ test('setup apply refuses a Host Skill change when projection fails during hando
   const [descriptor] = builtInSkillDescriptors(f.profile, f.root);
   assert.ok(descriptor);
   const file = path.join(descriptor.absolutePath, 'SKILL.md');
-  // Make the file disappear after descriptor validation but before projection.
   f.effects.beforeScan = async () => {
     await fs.rename(file, file + '.missing');
     f.effects.beforeScan = async () => {};
