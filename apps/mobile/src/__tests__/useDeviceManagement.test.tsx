@@ -12,6 +12,7 @@ import { setActiveSelfHostedRelay } from '@/device-link/selfHostedRelayRouting';
 import {
   readHomeViewPreferences,
   saveHomeViewPreferences,
+  subscribeHomeViewPreferences,
   __testing as homeViewPreferencesTesting,
 } from '@/session/homeViewPreferenceStore';
 import {
@@ -513,6 +514,8 @@ it('keeps a device selected in another directory when deleting it through a rela
     credential: null,
     signing: null,
   };
+  const listener = vi.fn();
+  const unsubscribe = subscribeHomeViewPreferences(accountId, listener, accountKey);
   setActiveSelfHostedRelay(relay);
   try {
     const relayScope = getHomeDeviceDirectoryScopeKey(accountKey);
@@ -530,8 +533,16 @@ it('keeps a device selected in another directory when deleting it through a rela
       .toEqual(['relay-offline']);
     expect((await getCachedHomeListSnapshot(accountId, officialScope)).map(({ deviceId }) => deviceId))
       .toEqual([device.deviceId]);
+    await saveHomeViewPreferences({ sortBy: 'priority' });
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ selectedDevice: null, sortBy: 'priority' }));
+    expect((await readHomeViewPreferences(accountId, accountKey)).selectedDevice).toBeNull();
+
+    setActiveSelfHostedRelay(null);
+    await saveHomeViewPreferences({ sortBy: 'created' });
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ selectedDevice, sortBy: 'created' }));
     expect((await readHomeViewPreferences(accountId, accountKey)).selectedDevice).toEqual(selectedDevice);
   } finally {
+    unsubscribe();
     setActiveSelfHostedRelay(null);
   }
 });

@@ -1,6 +1,7 @@
 import { parsePluginSessionFilter, type PluginSessionFilter } from '@cindy/maker-shared/mcp-apps';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { getHomeDeviceDirectoryScopeKey } from './homeDeviceDirectoryScope';
 import type { HomeListSortBy, HomeStatusFilter } from './homeListPriority';
 import type { HomeProjectOrder } from './homeProjectOrder';
 import {
@@ -340,6 +341,10 @@ function normalizeStoredPreferences(value: unknown, owner: string, deviceOwnerKe
   const deviceId = readString(record.deviceId);
   const deviceName = readString(record.deviceName);
   const selectedOwner = readDeviceSelectionOwner(record, deviceId);
+  const matchesDeviceOwner = !selectedOwner || (
+    selectedOwner.accountKey === deviceOwnerKey
+    && (!selectedOwner.directory || selectedOwner.directory === getHomeDeviceDirectoryScopeKey(deviceOwnerKey))
+  );
   return {
     groupByProject: typeof record.groupByProject === 'boolean'
       ? record.groupByProject
@@ -351,7 +356,7 @@ function normalizeStoredPreferences(value: unknown, owner: string, deviceOwnerKe
     groupDialogue: record.groupDialogue !== false,
     groupAutomation: record.groupAutomation !== false,
     groupIm: record.groupIm !== false,
-    selectedDevice: deviceId && (!selectedOwner || selectedOwner.accountKey === deviceOwnerKey)
+    selectedDevice: deviceId && matchesDeviceOwner
       ? { deviceId, name: deviceName || deviceId }
       : null,
     sortBy: record.sortBy === 'priority' || record.sortBy === 'created' ? record.sortBy : 'recency',
