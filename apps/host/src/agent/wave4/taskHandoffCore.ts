@@ -128,7 +128,9 @@ async function settleDeviceRequest(request: TaskMigrationRequest, admission: Tas
     delivery();
     const projects = await taskProjects(scope, receiver, input.profile);
     delivery();
-    return { supported: true, deviceId: self, projects, taskMove: true, agents: acpProviders.length ? ['acp'] : [], acpProviders };
+    // Desktop senders omit peerMove and include preferences this receiver cannot import.
+    return { supported: true, deviceId: self, projects, ...(request.peerMove === 1 && { taskMove: true }),
+      agents: acpProviders.length ? ['acp'] : [], acpProviders };
   }
   if (request.action === 'preflight') {
     if (request.resources.repositoryBytes > maxRepository || request.resources.transcriptBytes) unsupported();

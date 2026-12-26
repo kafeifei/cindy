@@ -163,7 +163,7 @@ export function createTaskCopySource(input: {
       peerCheck = peer.delivery;
       const preSend = () => { check(); peer.writable(); };
       preSend();
-      const reply = await peer.link.invokeTaskMigration(id, TASK_MIGRATION_CHANNEL, [{ action: 'caps' }], { preSend });
+      const reply = await peer.link.invokeTaskMigration(id, TASK_MIGRATION_CHANNEL, [{ action: 'caps', peerMove: 1 }], { preSend });
       preSend();
       if (!reply.ok) {
         const reason = taskPeerRefusal(reply.error);
