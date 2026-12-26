@@ -820,6 +820,31 @@ it('keeps an unsent prompt while an enabled plugin has another action pending', 
   expect(screen.queryByPlaceholderText('Details')).toBeNull();
 });
 
+it.each(['done', 'snapshot failure', 'delivery failure'] as const)('keeps a refused local prompt without a visible lock after %s', async scenario => {
+  const { info, callId, pending, dispatcher, getCardPendingSnapshot, button, error, sendToGhost } = renderSharedCard(false, true);
+  fireEvent.click(button('other'));
+  const input = screen.getByPlaceholderText('Details');
+  fireEvent.change(input, { target: { value: 'keep me' } });
+  if (scenario === 'delivery failure') {
+    sendToGhost.mockImplementationOnce(() => { throw new Error('delivery failed'); });
+  } else {
+    expect(await dispatcher.dispatch(callId, 'save')).toEqual({ ok: true });
+    getCardPendingSnapshot.mockImplementationOnce(async () => {
+      pending.acknowledge(info.ghostId, { clickId: 'sharedclick1', status: 'done' });
+      if (scenario === 'snapshot failure') throw new Error('snapshot unavailable');
+      return pending.snapshot();
+    });
+  }
+  await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+  expect(error).toHaveBeenCalledExactlyOnceWith('chat.ghostCall.actionNotSent');
+  expect(sendToGhost).toHaveBeenCalledTimes(1);
+  expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Details').value).toBe('keep me');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.mivoAction.promptSend' })); });
+  expect(sendToGhost).toHaveBeenCalledTimes(2);
+  expect(sendToGhost).toHaveBeenLastCalledWith(info.ghostId, expect.objectContaining({ actionId: 'other', prompt: 'keep me' }));
+  expect(screen.queryByPlaceholderText('Details')).toBeNull();
+});
+
 it.each(['pending', 'slow'] as const)('clears a stopped plugin’s %s action while the other window keeps its unsent prompt input', async phase => {
   const { host, info, callId, pending, dispatcher, dispatchCardAction, sendToGhost, button, error } = renderSharedCard(false, true);
   const draft = '  details to keep  ';
