@@ -8397,6 +8397,9 @@ assertRouteCurrent();
             appliedSessionMcpFingerprints = extractCodexSessionMcpFingerprints(workspaceConfig.config ?? {});
             subscription = host.subscribeThread(threadId, handlers, threadOwner);
             registerRootCodexMcpContext();
+            for (const descendantThreadId of descendantMcpThreadIds) {
+              registerCodexMcpContext(descendantThreadId, 'descendant');
+            }
             resetAcceptedUsageCursors('context settings refresh');
             if (reportMcpReadiness) await reportExpectedRuntimeMcpAvailability();
           } catch (error) {
