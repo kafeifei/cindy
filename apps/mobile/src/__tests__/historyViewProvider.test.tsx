@@ -3052,6 +3052,30 @@ describe('goal status recovery', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it('retries after successive presence upgrades without a new handshake', async () => {
+    const read = vi.fn<() => ReturnType<DeviceLinkClient['invoke']>>()
+      .mockResolvedValueOnce(refusal).mockResolvedValueOnce(refusal).mockResolvedValue({ ok: true, result: goal });
+    await subscribe('host', read);
+    const client = transport.clients[0];
+    client.openLink.mockClear();
+    const announce = (appVersion: string) => act(async () => {
+      client.presenceChanged({
+        deviceId: 'host', deviceName: 'Computer', platform: 'darwin', appVersion,
+        online: true, remoteControlEnabled: true, busy: false, lastSeenAt: Date.now(),
+      });
+    });
+    await expect(maker.goal.getStatus(sessionId)).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+    for (let i = 0; i < 2; i++) {
+      await announce('2.0.0');
+      await expect(maker.goal.getStatus(sessionId)).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+      expect(read).toHaveBeenCalledTimes(2);
+    }
+    await announce('3.0.0');
+    await expect(maker.goal.getStatus(sessionId)).resolves.toEqual(goal);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(client.openLink).not.toHaveBeenCalled();
+  });
+
   it('clears a cached goal refusal when presence announces a new computer appVersion', async () => {
     const read = vi.fn<() => ReturnType<DeviceLinkClient['invoke']>>()
       .mockResolvedValueOnce(refusal).mockResolvedValue({ ok: true, result: goal });

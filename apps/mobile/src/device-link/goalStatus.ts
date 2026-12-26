@@ -45,7 +45,7 @@ export function observeGoalStatusPresence(client: PeerLinks, deviceId: string, a
   const peers = byClient.get(client);
   const support = peers?.get(deviceId);
   if (support?.appVersion && support.appVersion !== appVersion) {
-    peers?.delete(deviceId);
+    peers?.set(deviceId, { appVersion, refused: false, successes: 0 });
   }
 }
 
