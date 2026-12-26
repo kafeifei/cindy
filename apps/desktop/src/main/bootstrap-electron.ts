@@ -1422,6 +1422,7 @@ import { registerMakerBinaryVersionIpc } from './maker-ipc/binary-version.js';
 import {
   configuredEngineRoot, engineRoot, needsInitialEngineChoice, saveEngineRoot, selectInitialEngineRoot,
 } from './agent-binaries/managed-root.js';
+import { windowsSource } from './agent-binaries/windows-local.js';
 import { startBinaryBackgroundUpdates, stopBinaryBackgroundUpdates } from './agent-binaries/background-update.js';
 import { registerCrossAgentConvertIpc } from './cross-agent-convert/ipc.js';
 import { registerFileBrowserIpc, registerFileBrowserTreeIpc } from './file-browser/index.js';
@@ -8925,6 +8926,17 @@ const registerIpcHandlers = () => {
   })?.[0];
 
   if (!hostClientMode) {
+    if (process.platform === 'win32') {
+      ipcMain.handle('engine-root:source', async (event, kind, action) => {
+        assertTrustedAppRendererEvent(event);
+        try {
+          return await windowsSource(kind, action);
+        } catch {
+          console.warn('Local engine request failed');
+          throwIpcError('INTERNAL', 'local engine unavailable');
+        }
+      });
+    }
     for (const action of ['get', 'choose', 'reset'] as const) {
       ipcMain.handle('engine-root:' + action, (event) => {
         assertTrustedAppRendererEvent(event);
@@ -8976,15 +8988,31 @@ const registerIpcHandlers = () => {
   retryPiRuntimeAfterNetworkRecovery = engineStartup.retryPi;
   disposePiRuntimeRecovery = engineStartup.dispose;
   onQuit('binary-background-updates', stopBinaryBackgroundUpdates);
-  ipcMain.handle('check-environment', () => {
+  ipcMain.handle('check-environment', async (event) => {
     if (!hostClientMode && app.isPackaged && !isCindyPersonalRuntime() && needsInitialEngineChoice()) {
+      const localChoices = process.platform === 'win32'
+        ? ['Claude Code', 'Codex'].map(name => name + ' — ' + t('settings.about.storage.localEngine'))
+        : [];
+      const selected = new Map<string, string>();
       while (true) {
         const choice = dialog.showMessageBoxSync({
           message: t('settings.about.storage.engineRoot'),
-          detail: app.getPath('userData'),
-          buttons: [t('settings.about.storage.projectsRootDefault'), t('settings.about.storage.taskExportDirectoryChoose')],
+          detail: [app.getPath('userData'), ...selected.values()].join('\n'),
+          buttons: [t('settings.about.storage.projectsRootDefault'), t('settings.about.storage.taskExportDirectoryChoose'), ...localChoices],
           defaultId: 0, cancelId: 0,
         });
+        if (choice >= 2 && localChoices.length) {
+          assertTrustedAppRendererEvent(event);
+          const kind = choice === 2 ? 'claude-code' : 'codex';
+          try {
+            const source = await windowsSource(kind, 'choose', true);
+            if (source.path) selected.set(kind, source.path);
+          } catch {
+            console.warn('Initial local engine selection failed');
+            dialog.showMessageBoxSync({ type: 'warning', message: t('settings.about.storage.localEngineError') });
+          }
+          continue;
+        }
         const directory = choice === 1 ? chooseEngineRoot() : '';
         if (directory === undefined) continue;
         try {

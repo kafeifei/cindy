@@ -1,3 +1,4 @@
+import { localEngine } from '../agent-binaries/windows-local.js';
 import { registerPiKernelIpc } from './pi-kernel.js';
 import { ipcMain } from 'electron';
 
@@ -71,6 +72,8 @@ async function probeLocalVersion(
   agentKind: AgentBinaryKind,
   options?: { bypassCache?: boolean },
 ): Promise<Omit<AgentBinaryVersionResult, 'latestVersion' | 'updateAvailable' | 'latestCheckFailed'>> {
+  const local = localEngine(agentKind);
+  if (local) return { kind: agentKind, binaryPath: local.binary, version: local.version };
   const binaryPath = resolveBinaryPath(agentKind);
   if (!binaryPath || !isVettedAgentBinaryPath(agentKind, binaryPath)) {
     return { kind: agentKind, binaryPath: null, version: null, error: 'binary_not_ready' };

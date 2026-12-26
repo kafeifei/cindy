@@ -4635,6 +4635,7 @@ interface ElectronAPI {
     reset(): Promise<import('../shared/buddyWorkspaceSettings').BuddyWorkspaceSettingsState>;
   };
   engineRoot: {
+    source(kind: 'claude-code' | 'codex', action: 'get' | 'choose' | 'reset'): Promise<{ path: string; invalid: boolean }>;
     get(): Promise<string>;
     choose(): Promise<string>;
     reset(): Promise<string>;
