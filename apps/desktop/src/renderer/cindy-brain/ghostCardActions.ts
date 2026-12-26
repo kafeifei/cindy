@@ -55,7 +55,6 @@ export async function dispatchGhostCardAction(
     if (result.ok === false && input.recoverPending && isDataOwnerGenerationCurrent(owner)) {
       const retryAfter = refreshGhostCardPending(callId);
       if (await retryAfter) return { ok: false, pending: true };
-      // The previous action may have finished between refusal and the snapshot.
       if (input.prompt !== undefined) return { ok: false, retryAfter };
     }
     return result;
