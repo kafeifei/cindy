@@ -46,12 +46,10 @@ export function createImRegionalHandover(ports: RegionalHostPorts) {
         return null;
       }
       try {
-        lease.assertCurrent();
-      } catch (error) {
-        if (!(error instanceof Error) || (error as { code?: unknown }).code !== 'WRITER_STILL_RUNNING') {
-          ownership.releaseRetired();
-          return null;
-        }
+        lease.assertDeliveryCurrent();
+      } catch {
+        ownership.releaseRetired();
+        return null;
       }
       return ownership.retireCleanly(previous);
     },
