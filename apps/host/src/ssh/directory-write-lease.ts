@@ -98,7 +98,7 @@ export async function checkSshDirectoryLocation(
       throw new SshDirectoryWriteUnavailableError('unavailable');
     }
     try {
-      fs.lstatSync(sshPath);
+      fs.lstatSync(sshPath, { bigint: true });
       throw new SshDirectoryWriteUnavailableError('unavailable');
     } catch (lstatError) {
       if ((lstatError as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -151,7 +151,7 @@ export async function checkSshDirectoryLocation(
         let missingNow = true;
         if (!sshDirExists) {
           try {
-            fs.lstatSync(sshPath);
+            fs.lstatSync(sshPath, { bigint: true });
             missingNow = false;
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
