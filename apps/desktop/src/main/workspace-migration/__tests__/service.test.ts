@@ -13,6 +13,8 @@ import {
   withWorkspaceMoveDeletion,
   withWorkspaceMaintenanceReceipt,
 } from '../service.js';
+import { prepareWorkspaceProfile } from '../ownerRoot.js';
+import { ownerScopedPath } from '../../dataOwnerPath.js';
 import { copyTree, directoryIdentity, inspectTree } from '../tree.js';
 import {
   getWorkspaceMigrationStartupProgress,
@@ -306,6 +308,71 @@ describe('offline workspace relocation', () => {
     await previousProcess();
     await recoverWorkspaceMovesAtStartup(owner, true);
   }
+
+  describe.each(['root', 'ancestor'])('approved %s junction', (layout) => {
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    let physicalSource: string;
+
+    beforeEach(async () => {
+      const previous = getUserDataDir();
+      const physical = await fs.realpath(path.join(temporary, 'profile'));
+      const alias = path.join(temporary, 'alias');
+      await fs.symlink(layout === 'root' ? physical : path.dirname(physical), alias, linkType);
+      const profile = layout === 'root' ? alias : path.join(alias, 'profile');
+      const physicalOwner = ownerScopedPath(physical, 'test-owner');
+      await fs.rename(owner, physicalOwner);
+      owner = ownerScopedPath(profile, 'test-owner');
+      source = path.join(owner, 'bots', bot, 'workspace');
+      physicalSource = await fs.realpath(source);
+      configureUserDataDir(profile);
+      const binding = prepareWorkspaceProfile(profile, physical, 'test-owner');
+      binding.bind();
+      return () => {
+        binding.discard();
+        configureUserDataDir(previous);
+      };
+    });
+
+    async function linkSkills() {
+      await fs.symlink(path.join(source, '.cindy', 'memory'), path.join(source, 'skills'), linkType);
+    }
+
+    async function expectMoved() {
+      const status = await workspaceMoveStatus(owner, bot);
+      expect(status.error).toBeUndefined();
+      expect(status).toMatchObject({ phase: 'completed', backupRemaining: false });
+      expect(await fs.readFile(path.join(source, 'script.js'), 'utf8')).toBe('original-script');
+      expect(await fs.readFile(path.join(source, 'skills', 'fts.db'), 'utf8')).toBe('database-and-wal-sample');
+    }
+
+    it('moves an internal absolute junction out and back through the profile alias', async () => {
+      await linkSkills();
+      await moveTo(target);
+      await expectMoved();
+      expect(await fs.realpath(source)).toBe(await fs.realpath(target));
+      await fs.unlink(path.join(target, 'skills'));
+      await linkSkills();
+      await moveTo(source);
+      await expectMoved();
+      expect(await fs.realpath(source)).toBe(physicalSource);
+      await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('cleans an unchanged backup after a crash following cutover', async () => {
+      await linkSkills();
+      await requestWorkspaceMove(owner, bot, target, current);
+      const { backup } = await workspaceMoveStatus(owner, bot);
+      await copyTree(physicalSource, target);
+      const digest = (await inspectTree(physicalSource)).digest;
+      const targetIdentity = await directoryIdentity(target);
+      await fs.rename(source, backup!);
+      await fs.symlink(target, source, linkType);
+      await previousProcess({ phase: 'switching', digest, targetIdentity });
+      await recoverWorkspaceMovesAtStartup(owner, true);
+      await expectMoved();
+      await expect(fs.lstat(backup!)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+  });
 
   it('moves a buddy to a second location, back to default, and away again', async () => {
     await moveTo(target);

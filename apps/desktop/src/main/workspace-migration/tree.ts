@@ -2,6 +2,8 @@ import { constants, lstatSync, promises as fs, statSync, type BigIntStats } from
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
+import { resolveApprovedUserDataRoot } from '../utils/approvedUserDataRoot.js';
+
 export function inside(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return (
@@ -52,6 +54,16 @@ async function internalAbsoluteLink(
   if (inside(root, raw)) return path.relative(root, raw);
   if (inside(realRoot, raw)) return path.relative(realRoot, raw);
   if (inside(logicalRoot, raw)) return undefined;
+  // During cutover the workspace may be absent or point at the new tree.
+  // Verify the approved alias at the stable bot directory instead.
+  const name = path.basename(logicalRoot);
+  for (let dir = path.resolve(raw); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (path.relative(dir, path.join(path.dirname(dir), name)) !== '') continue;
+    const home = resolveApprovedUserDataRoot(path.dirname(dir));
+    if (home.status === 'approved' && path.relative(home.physicalPath, path.dirname(logicalRoot)) === '') {
+      return path.relative(dir, raw);
+    }
+  }
   const parent = await fs.realpath(path.dirname(raw)).catch(() => null);
   const physical = parent && path.join(parent, path.basename(raw));
   return physical && inside(realRoot, physical) ? path.relative(realRoot, physical) : undefined;
