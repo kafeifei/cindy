@@ -31,6 +31,7 @@ import { NEW_MAKER_DRAFT_KEY, remoteNewMakerDraftKey } from '@/features/cc-agent
 import { stripDraftProjectMentions } from '@/features/cc-agent/lib/draftProjectMentions';
 import { peekComposerSubmitRequest, requestComposerSubmit, takeComposerSubmitRequest } from '@/lib/composerActionsBus';
 import { hasPendingAgentSwitchOperation } from '@/lib/agentSwitchCoordinator';
+import { getMakerMemoryEnabled, setMakerMemoryEnabled } from '@/lib/memorySettingsStore';
 import { buildCreateOptsForCurrentSession, makerChatStore } from '@/lib/makerChatStore';
 import { getToastSnapshot, toast } from '@/lib/toast';
 import { getDataOwnerGeneration, setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
@@ -1545,7 +1546,32 @@ describe('shared Antigravity project memory hint', () => {
   const hint = 'newChat.chatInput.sharedAntigravityMemoryHint';
   const providerId = 'acp-plugin:antigravity:agy';
   const share = 'share:received';
-  const common = { ...props, deviceLinkDeviceId: null, hideRuntimeControls: false, onSend: vi.fn() };
+  const common = { ...props, workspaceKind: 'project' as const, deviceLinkDeviceId: null, hideRuntimeControls: false, onSend: vi.fn() };
+
+  it('updates when project memory is turned off and back on in a draft', () => {
+    const previous = getMakerMemoryEnabled();
+    try {
+      setMakerMemoryEnabled(false);
+      render(<ChatInput {...common} sessionId={undefined} agentDeviceId={share}
+        pluginEngines={{ engines: [], active: { providerId, deviceId: share, modelId: 'gemini' }, onSelect: vi.fn() }} />);
+      expect(screen.queryByText(hint)).toBeNull();
+      act(() => setMakerMemoryEnabled(true));
+      expect(screen.getByText(hint)).toBeTruthy();
+      act(() => setMakerMemoryEnabled(false));
+      expect(screen.queryByText(hint)).toBeNull();
+    } finally {
+      act(() => setMakerMemoryEnabled(previous));
+    }
+  });
+
+  it.each([
+    ['buddy', { buddy: { id: 'buddy', name: 'Buddy' } }],
+    ['dialogue', { workspaceKind: 'dialogue' as const }],
+  ] as const)('excludes a %s session', (_, overrides) => {
+    render(<ChatInput {...common} {...overrides} agentDeviceId={share} initialModel="gemini" runtimeAgentKind={null}
+      pluginEngineSession={{ providerId, engine: null, engineName: 'Antigravity', modelId: 'gemini', onSelectModel: vi.fn() }} />);
+    expect(screen.queryByText(hint)).toBeNull();
+  });
 
   it('follows the draft selection and excludes local and same-account engines', () => {
     const draft = (deviceId?: string, provider = providerId) => (

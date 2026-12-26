@@ -502,6 +502,7 @@ import {
   setEffortForModel,
   setFastModeForModel,
 } from '@/state/newMakerDraft';
+import { getMakerMemoryEnabled, subscribeMakerMemoryEnabled } from '@/lib/memorySettingsStore';
 import type { MessageDeliveryMode, QueuedMessage } from '@/lib/makerChatStore';
 import { relocatedDraftPrefSyncOptions, writeAgentDeviceModelPrefs } from './agentDeviceModelWriteBack';
 import {
@@ -652,6 +653,7 @@ interface ChatInputProps {
   sessionOrcaRole?: string | null;
   readOnlySnapshot?: boolean;
   sessionOrcaRemoteWorker?: boolean;
+  workspaceKind?: 'project' | 'dialogue';
   initialWorkingDir?: string | null;
   remoteHostId?: string | null;
   sshCodexCatalogOverride?: SshCodexCatalog;
@@ -962,6 +964,17 @@ function resolveModelThinkingIntent(input: {
   return remembered ?? true;
 }
 
+function SharedAntigravityMemoryHint() {
+  const { t } = useTranslation();
+  const enabled = useSyncExternalStore(subscribeMakerMemoryEnabled, getMakerMemoryEnabled);
+  if (!enabled) return null;
+  return (
+    <p role="status" className="mt-1 px-2 text-12 text-[var(--text-secondary)]">
+      {t('newChat.chatInput.sharedAntigravityMemoryHint')}
+    </p>
+  );
+}
+
 export function ChatInput({
   sessionModelPickRef,
   modelPickerOnly = false,
@@ -984,6 +997,7 @@ export function ChatInput({
   sessionOrcaRole,
   readOnlySnapshot,
   sessionOrcaRemoteWorker,
+  workspaceKind,
   initialWorkingDir,
   remoteHostId,
   sshCodexCatalogOverride,
@@ -1549,6 +1563,7 @@ export function ChatInput({
     };
   }, [pluginEngineSwitchIntent, agentDeviceId, pluginEngines, pluginEngineChoiceLabel, t]);
   const sharedPluginSelection = pluginEngineShareCatalogSkipped
+    && workspaceKind === 'project' && !buddy && deviceLinkDeviceId === null && !remoteHostId
     ? pluginEnginePending ?? pluginEngineSession ?? pluginEngines?.active
     : null;
   const sharedPluginEngine = sharedPluginSelection && (
@@ -9603,9 +9618,7 @@ export function ChatInput({
               />
             )}
             {!hideRuntimeControls && showSharedAntigravityMemoryHint && (
-              <p role="status" className="mt-1 px-2 text-12 text-[var(--text-secondary)]">
-                {t('newChat.chatInput.sharedAntigravityMemoryHint')}
-              </p>
+              <SharedAntigravityMemoryHint />
             )}
             <div
               className={cn(
