@@ -93,7 +93,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { BILLING_CURRENCY, formatBillingAmount } from '@/features/billing/money';
+import { BILLING_CURRENCY, formatBillingAmount, formatOutstandingDebt } from '@/features/billing/money';
 import { canAccessBillingSettings } from './billingVisibility';
 import { resolveXdAssetModuleState } from './providerAssetModule';
 import { OpenSmartRoutingContext } from './RouteStrategyControl';
@@ -1516,7 +1516,7 @@ function XaiHeader({
     <DetailHeader
       children={children}
       detail={
-        !connected && (!loggingIn || deviceLogin) ? (
+        can('setup') && !connected && (!loggingIn || deviceLogin) ? (
           deviceLogin ? (
             <OAuthDeviceCodeCard deviceCode={deviceCode} />
           ) : (
@@ -1674,7 +1674,8 @@ function GenericOAuthHeader({
           disabled: busy,
         };
   const detail =
-    loggingIn && (deviceFlow || xaiDeviceLogin) ? (
+    !can('setup') ? undefined
+    : loggingIn && (deviceFlow || xaiDeviceLogin) ? (
       <OAuthDeviceCodeCard deviceCode={deviceCode} />
     ) : loggingIn && browserUrl ? (
       <OAuthBrowserLink url={browserUrl} />
@@ -1889,6 +1890,7 @@ function XdGatewayHeader({
     membershipKind: user?.membershipKind ?? null,
   });
   const credit = pageHooks.useModelAccessCreditUsageResult(cindyCredit && billingAccessible);
+  const debt = formatOutstandingDebt(credit.usage, i18n.resolvedLanguage ?? i18n.language);
   const quotaAccessible =
     (connected || hasSavedKey) &&
     (mode === 'local' || (mode === 'cloud' && user?.membershipKind === 'org'));
@@ -2135,7 +2137,7 @@ function XdGatewayHeader({
                 className="mt-1.5 text-20 font-medium leading-[1.3] tracking-[-0.02em] tabular-nums"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {formatBillingAmount(
+                {debt ?? formatBillingAmount(
                   assetState.available,
                   BILLING_CURRENCY,
                   i18n.resolvedLanguage ?? i18n.language,
