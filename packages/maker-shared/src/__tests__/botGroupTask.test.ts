@@ -765,6 +765,33 @@ describe('live group task card (revision 2)', () => {
     expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
   });
 
+  it('keeps a long link target out of the summary between code spans', () => {
+    const reply = 'Use `https://a.test`+`a b` and [docs](' + 'guide/'.repeat(20) + ') `c` **done**';
+    expect(botGroupLiveTaskReplyLine(reply)).toBe('Use https://a.test+a b and docs c done');
+  });
+
+  it.each([
+    ['Use `https://a.test`+`a b` and [docs](d) `c`', 'Use https://a.test+a b and docs c'],
+    ['`http://a.test/x`/`__id__`', 'http://a.test/x/__id__'],
+    ['Run ``https://a.test/a`b``+``[x](d)`` [read](r) ``z``', 'Run https://a.test/a`b+[x](d) read z'],
+    ['`https://a.test/q[k]=v`+`a b` [doc](ref) `c`', 'https://a.test/q[k]=v+a b doc c'],
+    ['[`https://a.test`/`a] b`](ref) [next](r) `c`', 'https://a.test/a] b next c'],
+    ['[doc](https://a.test/x`y)`https://b.test`/`__id__`', 'dochttps://b.test/__id__'],
+    ['https://a.test/x[`https://b.test`/`__id__`](ref)', 'https://a.test/xhttps://b.test/__id__'],
+    ['[`http://a.test`/`]`](u`v) `http://b.test`/`a b` [d](r) `z`', 'http://a.test/] http://b.test/a b d z'],
+    ['[http://a.test/[k`v]](r) http://a.test/`p`q [`z`](r)', 'http://a.test/[k`v] http://a.test/`p`q z'],
+    ['http://a.test/[q`d] [`]`](s`v) `http://b.test`-`__q__`', 'http://a.test/[q`d] ] http://b.test-__q__'],
+    ['https://a.test/q[k`v]=x [`x`](d) **ok**', 'https://a.test/q[k`v]=x x ok'],
+    ['https://a.test/x[`a] b`](d) `__z__`', 'https://a.test/xa] b __z__'],
+    ['http://a.test/[q`d][`[x](d)`](r) [d](r) `__z__`', 'http://a.test/[q`d][x](d) d __z__'],
+    ['http://a.test/[q`d][`](`](r) [d](r) `__z__`', 'http://a.test/[q`d]]( d __z__'],
+    ['[a](x`y) https://a.test/x`y [doc](r) `c`', 'a https://a.test/x`y doc c'],
+    ['<https://a.test/a`b> https://b.test/x`y [doc](r) `c`', '<https://a.test/a`b> https://b.test/x`y doc c'],
+    ['\\`https://a.test/x`y [doc](r) `c`', '`https://a.test/x`y doc c'],
+  ])('respects code boundaries when scanning URLs (case %#)', (reply, expected) => {
+    expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
+  });
+
   it('keeps backticks inside email autolinks separate from code and link labels', () => {
     const first = '<' + ['a`b', 'example.test'].join('@') + '>';
     const second = '<' + ['c`d', 'example.test'].join('@') + '>';

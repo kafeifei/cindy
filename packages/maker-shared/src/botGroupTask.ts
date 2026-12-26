@@ -226,10 +226,27 @@ function indexReplyDollarMath(input: string, tokens: RegExp, ends: Map<number, n
   return indexed;
 }
 
-function replyUrlEnd(token: string, index: number, ends: ReadonlyMap<number, number>, targets?: ReadonlySet<number>): number {
-  for (const { 0: opener, index: offset } of token.matchAll(/\\[\\!]|\)|!?\[/g)) {
-    if (opener === ')' && targets?.has(index + offset)) return index + offset;
+function replyUrlEnd(token: string, index: number, ends: ReadonlyMap<number, number>): number {
+  for (const { 0: opener, index: offset } of token.matchAll(/\\[\\!]|!?\[/g)) {
     if (opener.endsWith('[') && ends.has(index + offset + opener.length - 1)) return index + offset;
+  }
+  return index + token.length;
+}
+
+function replyUrlCodeLabel(input: string, token: string, index: number,
+  codeEnds: ReadonlyMap<number, number>, targets: ReadonlyMap<number, number>): number {
+  for (const { 1: prefix, 2: ticks, index: offset } of token.matchAll(/(\[[^\[\]`]*)(`+)/g)) {
+    const start = offset + prefix.length;
+    const close = codeEnds.get(index + start);
+    if (close === undefined) continue;
+    const bracket = token.indexOf(']', start);
+    const end = close + ticks.length;
+    const endsLabel = input.startsWith('](', end) && targets.has(end + 1);
+    if (bracket >= 0 && index + bracket < close && !endsLabel) {
+      const rest = input.slice(index + bracket, close);
+      if (rest.includes('[') || rest.includes('](')) continue;
+    }
+    return index + offset;
   }
   return index + token.length;
 }
@@ -248,34 +265,37 @@ function indexReplyCode(input: string, tokens: RegExp, delimiters: RegExp, ends:
   }
   if (!ends.size || !/https?:\/\//i.test(input)) return;
   const hasLinks = input.includes('](');
-  const possibleLinks: { token: string; index: number }[] = [];
-  const skipOpeners = (map: Map<number, number>, url: string, index: number) => {
-    for (const run of url.matchAll(/`+/g)) {
-      const at = index + run.index;
-      map.delete(at);
-      if (input[at - 1] === '\\') map.delete(at + 1);
+  const targets = new Map<number, number>();
+  if (hasLinks || input.includes('<')) indexReplyLinks(input, delimiters, targets, 'links');
+  const maskUrlBackticks = (codeEnds: Map<number, number>, links?: ReadonlyMap<number, number>) => {
+    for (let match; (match = tokens.exec(input)); ) {
+      const { 0: token, index } = match;
+      if (token.startsWith('`')) {
+        const close = codeEnds.get(index);
+        if (close !== undefined) tokens.lastIndex = close + token.length;
+        continue;
+      }
+      if (token === '<' || (token === ']' && input[index + 1] === '(')) {
+        const close = links?.get(index) ?? targets.get(token === ']' ? index + 1 : index);
+        if (close !== undefined) tokens.lastIndex = close + 1;
+        continue;
+      }
+      if (!/^https?:\/\//i.test(token) || !token.includes('`')) continue;
+      if (links) tokens.lastIndex = replyUrlEnd(token, index, links);
+      else if (hasLinks) tokens.lastIndex = replyUrlCodeLabel(input, token, index, codeEnds, targets);
+      for (const run of input.slice(index, tokens.lastIndex).matchAll(/`+/g)) {
+        const at = index + run.index;
+        codeEnds.delete(at);
+        if (input[at - 1] === '\\') codeEnds.delete(at + 1);
+      }
     }
   };
-  for (const { 0: token, index } of input.matchAll(tokens)) {
-    if (!/^https?:\/\//i.test(token) || !token.includes('`')) continue;
-    if (hasLinks && /[\[)]/.test(token)) possibleLinks.push({ token, index });
-    else skipOpeners(ends, token, index);
+  const links = hasLinks ? new Map(ends) : undefined;
+  if (links) {
+    maskUrlBackticks(links);
+    indexReplyLinks(input, delimiters, links, 'links');
   }
-  if (!possibleLinks.length) return;
-  const links = new Map(ends);
-  for (const { token, index } of possibleLinks) {
-    const label = token.search(/\[[^\[\]`]*`/);
-    skipOpeners(links, label < 0 ? token : token.slice(0, label), index);
-  }
-  indexReplyLinks(input, delimiters, links, 'links');
-  const targets = new Set<number>();
-  for (const [start, close] of links) {
-    if (input[start] === ']') targets.add(close);
-  }
-  for (const { token, index } of possibleLinks) {
-    const end = replyUrlEnd(token, index, links, targets);
-    skipOpeners(ends, input.slice(index, end), index);
-  }
+  maskUrlBackticks(ends, links);
 }
 
 function replyDelimiterEnds(input: string, tokens: RegExp) {
