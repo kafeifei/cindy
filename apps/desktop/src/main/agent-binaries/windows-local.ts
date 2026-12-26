@@ -46,7 +46,6 @@ function valid(kind: Kind, selected: Selection): boolean {
   }
 }
 
-// Keep the running source stable until restart, including during background updates.
 export function localEngine(kind: Kind | 'pi'): Selection | null | undefined {
   if (process.platform !== 'win32' || kind === 'pi') return;
   if (!active.has(kind)) active.set(kind, read(kind));

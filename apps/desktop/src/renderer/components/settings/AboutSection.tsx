@@ -412,11 +412,11 @@ function LocalEngineRow({ kind }: { kind: 'claude-code' | 'codex' }) {
         <br />{source?.invalid && <>{t('settings.about.storage.localEngineError')}<br /></>}
         {t('settings.about.storage.engineRootHint')}</>}
       trailing={<div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="sm" disabled={busy || !source}
+        <Button data-settings-search-action="Choose a local Windows engine executable" variant="secondary" size="sm" disabled={busy || !source}
           aria-label={name + ' — ' + t('settings.about.storage.localEngine')} onClick={() => void change('choose')}>
           {t('settings.about.storage.localEngine')}
         </Button>
-        {(source?.path || source?.invalid) && <Button variant="secondary" size="sm" disabled={busy}
+        {(source?.path || source?.invalid) && <Button data-settings-search-action="Restore the managed Windows engine" variant="secondary" size="sm" disabled={busy}
           aria-label={name + ' — ' + t('settings.about.storage.managedEngine')} onClick={() => void change('reset')}>
           {t('settings.about.storage.managedEngine')}
         </Button>}
