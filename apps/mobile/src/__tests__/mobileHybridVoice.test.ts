@@ -84,6 +84,7 @@ import {
   __testing as onDeviceTesting,
   createMobileOnDeviceAsrProvider,
   encodeArrayBufferToBase64,
+  warmOnDeviceSpeechAssets,
 } from '@/session/mobileOnDeviceAsrProvider';
 import {
   __testing as spokenLocaleTesting,
@@ -289,5 +290,31 @@ describe('mobile hybrid voice modules', () => {
     await provider!.stop();
     expect(events[0]?.type).toBe('connected');
     expect(hoisted.nativeModule.cancelPcmTranscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries asset warmup after a transient native availability error without retrying confirmed unsupported locales', async () => {
+    hoisted.nativeModule.availability
+      .mockRejectedValueOnce(new Error('bridge busy'))
+      .mockResolvedValueOnce('needsDownload');
+
+    warmOnDeviceSpeechAssets('zh-CN');
+    await vi.waitFor(() => expect(hoisted.nativeModule.availability).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(hoisted.nativeModule.prepareAssets).not.toHaveBeenCalled();
+
+    warmOnDeviceSpeechAssets('zh-CN');
+    await vi.waitFor(() => {
+      expect(hoisted.nativeModule.availability).toHaveBeenCalledTimes(2);
+      expect(hoisted.nativeModule.prepareAssets).toHaveBeenCalledWith('zh-CN');
+    });
+
+    hoisted.nativeModule.availability.mockResolvedValue('unsupported');
+    warmOnDeviceSpeechAssets('de-DE');
+    await vi.waitFor(() => expect(hoisted.nativeModule.availability).toHaveBeenCalledTimes(3));
+    await Promise.resolve();
+
+    warmOnDeviceSpeechAssets('de-DE');
+    await Promise.resolve();
+    expect(hoisted.nativeModule.availability).toHaveBeenCalledTimes(3);
   });
 });

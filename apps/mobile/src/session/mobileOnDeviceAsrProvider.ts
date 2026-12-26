@@ -104,7 +104,13 @@ export function warmOnDeviceSpeechAssets(locale: string): void {
   if (!mod || mod.pcmSpeechSupported !== true || typeof mod.prepareAssets !== 'function') return;
   assetWarmupRequested.add(normalized);
   void checkOnDeviceSpeechAvailability(normalized).then((status) => {
-    if (status !== 'needsDownload') return;
+    if (status !== 'needsDownload') {
+      const cached = availabilityCache.get(normalized);
+      if (cached !== 'ready' && cached !== 'unsupported') {
+        assetWarmupRequested.delete(normalized);
+      }
+      return;
+    }
     return mod.prepareAssets?.(normalized).then((installed) => {
       if (installed) {
         availabilityCache.set(normalized, 'ready');
