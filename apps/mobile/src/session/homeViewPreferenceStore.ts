@@ -89,7 +89,10 @@ export interface HomeViewPreferencePatch {
 }
 
 export async function readHomeViewPreferences(owner: string, deviceOwnerKey = ''): Promise<HomeViewPreferences> {
-  if (deviceOwnerKey) await waitForSelfHostedRelayRoute();
+  if (deviceOwnerKey) {
+    await waitForSelfHostedRelayRoute();
+    await writeChain;
+  }
   const raw = await AsyncStorage.getItem(STORAGE_KEY);
   if (!raw) return emptyPreferences();
   try {

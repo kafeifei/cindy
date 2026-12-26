@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, createElement, StrictMode, useRef, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -455,4 +456,59 @@ it('waits for the returning relay roster before validating or clearing the resto
   expect(restoredUnvalidatedRef.current).toBe(false);
   await show([], current);
   await checkSelection(null);
+});
+
+it('restores the original directory when returning before the relay read completes', async () => {
+  const { accountKey } = getMobileAuthOwner();
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'dev-x', name: 'Mac X' },
+    selectedDeviceOwner: accountKey,
+    selectedDeviceDirectory: getHomeDeviceDirectoryScopeKey(accountKey),
+  });
+  await mount();
+  setSelfHostedRelayLoading(true);
+  await act(async () => { setActiveSelfHostedRelay(RELAY_A); });
+  expect(homeState.selectedDeviceId).toBeNull();
+  await act(async () => { setActiveSelfHostedRelay(null); });
+  await act(async () => { setSelfHostedRelayLoading(false); });
+  expect(homeState.selectedDeviceId).toBe('dev-x');
+  expect(filterState.preferences.selectedDevice?.deviceId).toBe('dev-x');
+});
+
+it('restores the selection queued behind another preference write on a directory round trip', async () => {
+  const { accountKey } = getMobileAuthOwner();
+  const directory = getHomeDeviceDirectoryScopeKey(accountKey);
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'dev-x', name: 'Mac X' },
+    selectedDeviceOwner: accountKey,
+    selectedDeviceDirectory: directory,
+  });
+  await mount();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.mocked(AsyncStorage.setItem).mockImplementationOnce(async (key, value) => {
+    await gate;
+    storage.set(key, value);
+  });
+  const pending = saveHomeViewPreferences({ hideIm: true });
+  let saved!: Promise<void>;
+  try {
+    await act(async () => {
+      homeState.selectDevice('dev-y');
+      saved = saveHomeViewPreferences({
+        selectedDevice: { deviceId: 'dev-y', name: 'Mac Y' },
+        selectedDeviceOwner: accountKey,
+        selectedDeviceDirectory: directory,
+      });
+    });
+    await act(async () => { setActiveSelfHostedRelay(RELAY_A); });
+    await act(async () => { setActiveSelfHostedRelay(null); });
+  } finally {
+    await act(async () => {
+      release();
+      await Promise.all([pending, saved]);
+    });
+  }
+  expect(homeState.selectedDeviceId).toBe('dev-y');
+  expect(filterState.preferences.selectedDevice?.deviceId).toBe('dev-y');
 });

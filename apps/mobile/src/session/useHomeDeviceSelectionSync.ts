@@ -109,6 +109,7 @@ export function useHomeDeviceSelectionSync(input: {
     const expectedWriteSeq = writeSeqRef.current;
     let cancelled = false;
 
+    setSelectedDeviceDirectory(null);
     setSelectedDeviceId(null);
     setRestoredDeviceName(null);
     restoredSelectionUnvalidatedRef.current = false;
