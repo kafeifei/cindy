@@ -742,6 +742,7 @@ interface ActiveTurn {
   batchItems?: AgentInputQueuedMessage[];
   batchPersistedClientIds?: Set<string>;
   queueOrderAtPickup?: string[];
+  skippedDeferredReport?: boolean;
   persistingClientId?: string;
   delivery: AgentInputDelivery;
   messageUuid: string;
@@ -7161,7 +7162,7 @@ export class AgentInputCoordinator {
       return false;
     }
     const nextHead = this.drainQueueHead(sessionId, state);
-    if (!nextHead || nextHead.clientId === recovery.clientId) return false;
+    if (nextHead?.origin?.kind !== 'orca' || !nextHead.origin.autoBridge || nextHead.clientId === recovery.clientId) return false;
     this.cancelRemoteStartupLease(state, { clearProjection: true });
     state.autoResumePending = null;
     state.autoResumeAttemptToken = null;
@@ -7275,6 +7276,7 @@ export class AgentInputCoordinator {
     this.botRouteIdleWaits.delete(drainHead);
     const refreshVersion = state.botCapabilityRefreshVersion;
     const items = this.selectDrainBatch(state, drainHead, item => this.isAutoBridgeDeferred(sessionId, item));
+    const skippedDeferredReport = this.queueDispatchHead(state) !== drainHead;
     const queueOrderAtPickup = state.pendingQueue.map((item) => item.clientId);
     const replay = this.replayBatches.get(drainHead);
     const bypassQueuePause = this.pauseBypassInputs.has(drainHead);
@@ -7301,6 +7303,7 @@ export class AgentInputCoordinator {
     const active: ActiveTurn = {
       item: head,
       queueOrderAtPickup,
+      skippedDeferredReport,
       ...(bypassQueuePause ? { bypassQueuePause } : {}),
       ...(items.length > 1 ? { batchItems: items, batchPersistedClientIds: new Set<string>(),
         replyInputClientIds: items.map(item => item.clientId) } : {}),
@@ -7951,7 +7954,7 @@ export class AgentInputCoordinator {
         this.restoreBatchRows(latest, [head], active.queueOrderAtPickup);
         this.clearCredentialSwitchWait(latest);
         const stopRequested = latest.queueAbortPending || active.stoppedByUser === true;
-        const displacedHead = !deliveryUncertain && !stopRequested
+        const displacedHead = active.skippedDeferredReport && !deliveryUncertain && !stopRequested
           ? this.drainQueueHead(sessionId, latest)
           : undefined;
         if (displacedHead && displacedHead !== head) {
@@ -8305,13 +8308,21 @@ export class AgentInputCoordinator {
         this.deps.onQueueEmptied?.(sessionId);
         return;
       }
+      const modelNotFound = result.kind === 'host-send' && result.startupAdmission === 'model-not-found';
+      const blockStartupRecovery = noAutomaticReplay
+        || (modelNotFound && (!isAutomaticOriginItem(item) || (item.origin?.kind === 'scheduler'
+          && !this.deps.scheduledModelFallbackAllowed?.(sessionId, item))));
       latest.activeTurn = null;
       if (!latest.pendingQueue.some((q) => q.clientId === item.clientId)) {
-        this.restoreBatchRows(latest, [item], active.queueOrderAtPickup);
+        // Keep an explicit retry at the dispatch head even after the skipped report wakes.
+        const pinForRetry = active.skippedDeferredReport && blockStartupRecovery;
+        this.restoreBatchRows(latest, [item], pinForRetry ? undefined : active.queueOrderAtPickup);
       }
       this.clearCredentialSwitchWait(latest);
       const stopRequested = latest.queueAbortPending || active.stoppedByUser === true;
-      const displacedHead = !stopRequested ? this.drainQueueHead(sessionId, latest) : undefined;
+      const displacedHead = active.skippedDeferredReport && !blockStartupRecovery && !stopRequested
+        ? this.drainQueueHead(sessionId, latest)
+        : undefined;
       if (displacedHead && displacedHead !== item) {
         if (latest.remoteStartupLease?.clientId === item.clientId) {
           this.cancelRemoteStartupLease(latest, { clearProjection: true });
@@ -8408,10 +8419,6 @@ export class AgentInputCoordinator {
       const startupAdmission = !item.orcaReportDelivery && result.kind === 'host-send'
         && result.startupAdmission === 'subscription-account-limited';
       const scheduledQuotaAdmission = startupAdmission && this.deps.isScheduledQuotaInput?.(item) === true;
-      const modelNotFound = result.kind === 'host-send' && result.startupAdmission === 'model-not-found';
-      const blockStartupRecovery = noAutomaticReplay
-        || (modelNotFound && (!isAutomaticOriginItem(item) || (item.origin?.kind === 'scheduler'
-          && !this.deps.scheduledModelFallbackAllowed?.(sessionId, item))));
       const startupFailureSignals = !blockStartupRecovery && !item.orcaReportDelivery && result.kind === 'host-send' && !startupAdmission
         ? { message, reason: result.code, ...(modelNotFound ? { sdkError: 'model_not_found' } : {}) }
         : null;
