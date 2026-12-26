@@ -58,22 +58,12 @@ export function registerWorkspaceMigrationWindow(
     const abort = new AbortController();
     activeObserver = abort;
     const attachment = config.attachmentSignal?.();
-    let deadline = performance.now() + 5000;
-    let openingResolved = false;
-    let openingTimer: ReturnType<typeof setTimeout> | undefined;
     let openingAttachment: AbortSignal | undefined;
     let bound: [WorkspaceMigrationScope, string] | undefined;
 
-    const clearOpeningTimer = () => { clearTimeout(openingTimer); openingTimer = undefined; };
     const stopOpening = () => {
-      clearOpeningTimer();
       openingAttachment?.removeEventListener('abort', invalidate);
       openingAttachment = undefined;
-    };
-    const markOpeningResolved = () => {
-      openingResolved = true;
-      deadline = Number.POSITIVE_INFINITY;
-      clearOpeningTimer();
     };
     const invalidate = () => {
       if (abort.signal.aborted) return;
@@ -88,12 +78,10 @@ export function registerWorkspaceMigrationWindow(
       if (typeof status === 'boolean') {
         stopOpening();
         if (!status) { invalidate(); return false; }
-        if (!original()) return false;
-        markOpeningResolved();
-        return true;
+        return original();
       }
-      const remaining = deadline - performance.now();
-      if ((!openingResolved && remaining <= 0) || status.aborted || status !== attachment || status !== config.attachmentSignal?.()) {
+      // Host binding can wait for migration startup. The attachment lifetime governs the stream.
+      if (status.aborted || status !== attachment || status !== config.attachmentSignal?.()) {
         invalidate();
         return false;
       }
@@ -101,10 +89,7 @@ export function registerWorkspaceMigrationWindow(
         openingAttachment = status;
         openingAttachment.addEventListener('abort', invalidate, { once: true });
       }
-      if (!openingResolved && !openingTimer) openingTimer = setTimeout(invalidate, Math.ceil(remaining));
-      if (!original()) return false;
-      markOpeningResolved();
-      return true;
+      return original();
     };
     const stopWatching = watchWindowLifetime(
       sender,
@@ -115,8 +100,7 @@ export function registerWorkspaceMigrationWindow(
 
     void observeHostWorkspaceMigration(config, abort.signal, valid, packet => {
       if (abort.signal.aborted || !original()) return;
-      if (packet.progress) markOpeningResolved();
-      else if (packet.done || packet.unavailable) stopOpening();
+      if (packet.done || packet.unavailable) stopOpening();
       frame.send(changed, packet.done || packet.unavailable ? null : packet.progress);
     }).catch(() => undefined).finally(() => {
       stopOpening();
