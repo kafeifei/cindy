@@ -62,6 +62,7 @@ import { AlertCircle, ArrowRightLeft, Check, Split, Play, RotateCcw, RefreshCw, 
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import { Spinner } from '@/components/ui/spinner';
+import { modelSwitchErrorText } from '@/utils/modelSwitchError';
 import { extractIpcError } from '@/utils/ipcError';
 import { parseAttachmentSourceUnavailable } from '../../../shared/attachmentSafety';
 import { buildCodexSyncWarning } from '@/utils/codexAuthSync';
@@ -81,7 +82,7 @@ import { isOverloadErrorMessage, parseOverloadRetryProgress } from '@/utils/over
 import {
   isStreamInterruptedErrorMessage,
 } from '@/utils/streamInterruptError';
-import { isQuotaExhaustedErrorMessage } from '@/utils/quotaError';
+import { providerLimitFromMessage } from '@/utils/quotaError';
 import { parseUpstreamStatusError } from '@/utils/upstreamStatusError';
 import { parseTerminalRateLimitRetryProgress } from '@/utils/rateLimitRetry';
 import type { UsageLimitRecoveryHint } from '@/lib/usageLimitRecovery';
@@ -151,6 +152,10 @@ interface ErrorBannerProps {
   sessionSource?: string | null;
   style?: React.CSSProperties;
   className?: string;
+}
+
+function isPiModelUnavailableStartupError(message: string): boolean {
+  return /^LAZY_CREATE_FAILED: Model '[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)*' is unavailable in the current Pi catalog\.(?: Choose a different model for this task\.)?(?![\s\S])/.test(message);
 }
 
 function OpenAiConnectionSettingsAction({ providerId }: { providerId: string }) {
@@ -309,8 +314,9 @@ export function ErrorBanner({
   const authProviderId = explicitErrorSourceProviderId || normalizedProviderId;
   const geminiLimit = isProviderSafetyRefusal ? null : parseGeminiInputRateLimit(error);
   const remoteErrorCode = parseAgentErrorCode(error)?.code;
-  const isQuotaExhausted =
-    !isProviderSafetyRefusal && !isAcpUsageLimit && geminiLimit === null && isQuotaExhaustedErrorMessage(error);
+  const providerLimit = !isProviderSafetyRefusal && !isAcpUsageLimit && geminiLimit === null
+    ? providerLimitFromMessage(error) : undefined;
+  const isQuotaExhausted = providerLimit === 'QUOTA_EXCEEDED';
   const isGatewayQuotaExhausted =
     (errorSourceProviderId?.trim() || null) === 'xd' &&
     Boolean(onViewBalance) &&
@@ -432,8 +438,10 @@ export function ErrorBanner({
   const turnPolicyUnsupported = errorReasonI18nKey === 'chat.errorBanner.turnPolicyUnsupported';
   const acpModelNotOffered = agentKind === 'acp' && inputNotDispatched && !isRecoverable
     && isAcpModelNotOfferedStartupError(error);
+  const piModelUnavailable = agentKind === 'pi' && inputNotDispatched && !isRecoverable
+    && isPiModelUnavailableStartupError(error);
   const reselectRequired = windowRefused || companionModelRequired || byokBindingRemoved || turnPolicyUnsupported;
-  const reselectModel = reselectRequired || usageUnknown || acpModelNotOffered ? onReselectFailedModel : undefined;
+  const reselectModel = reselectRequired || usageUnknown || acpModelNotOffered || piModelUnavailable ? onReselectFailedModel : undefined;
   const preconditionMessage = ipcRefusal?.code === 'PRECONDITION_FAILED' ? ipcRefusal.message : undefined;
   const isRemoteResumeRejected = isRemoteAgentResumeRejectedError(error);
   const isAttachmentAccessDenied = remoteErrorCode === 'DEVICE_LINK_MEDIA_ACCESS_DENIED';
@@ -487,7 +495,8 @@ export function ErrorBanner({
   })();
   const isAccountUsageLimit =
     !isProviderSafetyRefusal &&
-    (isAcpUsageLimit || isAccountUsageLimitReachedText(error));
+    (isAcpUsageLimit || isAccountUsageLimitReachedText(error)
+      || (!isRecoverable && providerLimit !== 'RATE_LIMITED' && usageLimitRecovery?.resetAtMs != null));
   const isReconnectStalled = errorReason === 'codex_reconnect_stalled';
   const isSilentStopExhausted = errorReason === 'silent-stop-exhausted';
   const isClaudeGatewayOpusPlanMismatch = errorReason === CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON;
@@ -658,11 +667,14 @@ export function ErrorBanner({
   } else if (acpModelNotOffered) {
     displayError = t('chat.errorBanner.acpModelNotOffered');
     showQueuedSendRecovery = canRetryQueueHead;
+  } else if (piModelUnavailable) {
+    displayError = t('chat.errorBanner.piModelUnavailable');
+    showQueuedSendRecovery = canRetryQueueHead;
   } else if (companionModelRequired) {
     displayError = t('chat.errorBanner.companionModelRequired');
   } else if (windowRefused || usageUnknown) {
-    displayError = t(`ipcError.${ipcRefusal.code}`);
-    if (usageUnknown && sessionSource === 'bot' && !deviceLinkDeviceId) {
+    displayError = modelSwitchErrorText(new Error(error), t);
+    if (usageUnknown && sessionSource === 'bot' && !isAnyRemoteSession && !agentDeviceId) {
       displayError = t('chat.errorBanner.companionDefaultModelHint', { message: displayError });
     }
     hasSpecialGuidance = false;
@@ -794,10 +806,19 @@ export function ErrorBanner({
     }
   } else if (terminalRateLimitRetryProgress) {
     showingRetry = true;
-    displayError = t('chat.errorBanner.rateLimitRetrying', {
-      attempt: terminalRateLimitRetryProgress.attempt,
-      maxAttempts: terminalRateLimitRetryProgress.maxAttempts,
-    });
+    displayError = usageLimitResetAt
+      ? t('chat.errorBanner.rateLimitRetryingWithReset', {
+          attempt: terminalRateLimitRetryProgress.attempt,
+          maxAttempts: terminalRateLimitRetryProgress.maxAttempts,
+          resetAt: usageLimitResetAt,
+        })
+      : t('chat.errorBanner.rateLimitRetrying', {
+          attempt: terminalRateLimitRetryProgress.attempt,
+          maxAttempts: terminalRateLimitRetryProgress.maxAttempts,
+        });
+  } else if (providerLimit === 'RATE_LIMITED') {
+    displayError = t('providerError.RATE_LIMITED');
+    hasSpecialGuidance = false;
   } else if (agentKind === 'pi' && /pi ssh transport closed|ssh channel closed/.test(error)) {
     displayError = t('chat.errorBanner.piTransportClosed');
   } else if (agentKind === 'pi' && /pi-manager daemon is not available/.test(error)) {
@@ -1138,7 +1159,7 @@ export function ErrorBanner({
           {pluginEngineSignInKey && <PluginEngineSignInAction engineKey={pluginEngineSignInKey} pluginInstanceId={pluginManagedSignIn?.ghostId} />}
           {reselectModel && (
             <Button size="sm" compact type="button" onClick={reselectModel}>
-              {t(byokBindingRemoved || turnPolicyUnsupported || acpModelNotOffered ? 'chat.errorBanner.chooseAnotherModel' : 'chat.forkRecovery.selectModel')}
+              {t(byokBindingRemoved || turnPolicyUnsupported || acpModelNotOffered || piModelUnavailable ? 'chat.errorBanner.chooseAnotherModel' : 'chat.forkRecovery.selectModel')}
             </Button>
           )}
           {sharedRecoveryReason && onChooseComputer && !isRecoverable && (
