@@ -779,7 +779,30 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
                 clearPending(item);
                 continue;
               }
-              if (operationScope.sessionId && isAttachmentOperationScopeCurrent(operationScope)) {
+              if (
+                imageCacheKey && result.data && !result.truncated &&
+                isDataOwnerGenerationCurrent(operationScope.dataOwner)
+              ) {
+                try {
+                  const buffer = base64ToUint8Array(result.data);
+                  if (buffer.byteLength > 0 && buffer.byteLength === result.size) {
+                    cached = await window.electronAPI.cacheImageFromBuffer({
+                      sessionId: imageCacheKey,
+                      buffer,
+                      mimeType: item.mimeType,
+                      suggestedName: item.name,
+                    });
+                  }
+                } catch {
+                  log.warn('cacheImageFromBuffer failed after path cache failure');
+                }
+                if (isCancelled(item)) {
+                  cleanupRemovedCachedImage(cached ?? undefined);
+                  cleanupStagedChatAttachmentFiles([{ path: stagedAttachmentPath ?? '' }]);
+                  continue;
+                }
+              }
+              if (!cached?.url && operationScope.sessionId && isAttachmentOperationScopeCurrent(operationScope)) {
                 toast.warning(t('logic.toasts.attachmentLocalCacheFailed'));
               }
               newAttachments.push({
@@ -790,7 +813,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
                 size: item.size,
                 category: 'image',
                 mimeType: item.mimeType,
-                base64: result.data,
+                ...(cached?.url ? { url: cached.url } : { base64: result.data }),
                 originalName: item.name,
               });
             }
