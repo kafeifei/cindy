@@ -3,8 +3,10 @@ import { deletedSessionCreationDraft } from "./cancelledCreationDraft";
 import { lateVoiceRefinementPatch, settleLateVoiceRefinement } from "./lateVoiceRefinement";
 import { isExplicitRemoteNotFoundError, isMissingRemoteSessionRow } from "./newSessionWorktree";
 import type { remoteSessionStore } from "./remoteSessionStore";
+import { cancelSessionStart, cancelSessionStartAfterError } from "./sessionStarting";
 import {
   canDiscardUncreatedSession,
+  canRefineDurableOutboxText,
   createDurableOutbox,
   hasUncreatedHostSession,
   isDurableHistoryAnchor,
@@ -267,7 +269,7 @@ export function createDurableOutboxDelivery(deps: DurableOutboxDeliveryDeps) {
       attempted.add(record);
     };
     const applyRefinedText = async (): Promise<boolean> => {
-      if (!isDurableOutboxUnsent(record)) {
+      if (!canRefineDurableOutboxText(record)) {
         settleLateVoiceRefinement(record.item.clientId);
         return false;
       }
@@ -557,6 +559,7 @@ export function createDurableOutboxDelivery(deps: DurableOutboxDeliveryDeps) {
           return await retireDeletedSession();
         }
         if (outcome.kind === 'archived') {
+          settleLateVoiceRefinement(record.item.clientId);
           await update({
             creation: {
               ...record.creation!,
@@ -570,6 +573,7 @@ export function createDurableOutboxDelivery(deps: DurableOutboxDeliveryDeps) {
           return;
         }
         if (outcome.kind === 'accepted') {
+          settleLateVoiceRefinement(record.item.clientId);
           if (outcome.projection) applyAtomicProjection(outcome.projection);
           await deps.accepted?.(record);
           await update({
@@ -635,7 +639,10 @@ export function createDurableOutboxDelivery(deps: DurableOutboxDeliveryDeps) {
                 return record;
               })
             : await deps.createMissingDialogue?.(record);
-          if (!created) return;
+          if (!created) {
+            cancelSessionStart(record.item.sessionId, record.item.clientId);
+            return;
+          }
         } else if (found?.id !== record.item.sessionId) {
           return;
         } else if (found.status === 'deleted') {
@@ -655,7 +662,10 @@ export function createDurableOutboxDelivery(deps: DurableOutboxDeliveryDeps) {
           error: undefined,
           ...(archived ? { state: 'failed' } : {}),
         });
-        if (archived) return;
+        if (archived) {
+          cancelSessionStart(record.item.sessionId, record.item.clientId);
+          return;
+        }
         stage('createSession');
         justCreatedHostSession = true;
       }
@@ -673,6 +683,7 @@ export function createDurableOutboxDelivery(deps: DurableOutboxDeliveryDeps) {
         beginPhase('policy');
         const policy = await deps.sessionPolicy(record);
         if (!current(record)) return;
+        if (policy === 'wait' || policy === 'discard') cancelSessionStart(record.item.sessionId, record.item.clientId);
         if (policy === 'wait') {
           if (record.historyConfirmation === 'requested') await holdForHistoryConfirmation();
           return;
@@ -1168,6 +1179,7 @@ export function createDurableOutboxDelivery(deps: DurableOutboxDeliveryDeps) {
       });
     } catch (error) {
       if (!current(record)) return;
+      cancelSessionStartAfterError(record.item.sessionId, record.item.clientId, error);
       if (resending || (record.state === "confirming" && !record.cancelRequested
         && !record.retrySafe && hasSendAttempt(record) && !deps.retryable(error))) {
         await holdForHistoryConfirmation().catch(() => undefined);
