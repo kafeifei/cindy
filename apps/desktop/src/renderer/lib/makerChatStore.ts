@@ -953,6 +953,7 @@ interface RemoteOptimisticSendRecord {
   localDelivery?: RemoteQueueDelivery;
   retrySafe?: boolean;
   autoRecheckUntil?: number;
+  autoCheckDelivery?: RemoteQueueDelivery;
   needsDeliveryProof?: boolean;
   retryProofCurrent?: () => boolean;
   receiptEpoch?: number;
@@ -12265,6 +12266,9 @@ function remoteQueueEntry(record: RemoteOptimisticSendRecord, waiting = false): 
 function showRemoteQueueDelivery(
   sessionId: string, record: RemoteOptimisticSendRecord, delivery?: RemoteQueueDelivery,
 ): void {
+  // A discard dialog may still hold the delivery shown before a background check.
+  record.autoCheckDelivery = delivery?.checking && record.autoRecheckUntil !== undefined
+    ? record.localDelivery : undefined;
   record.localDelivery = delivery;
   const clientId = record.queued.clientId;
   setState(sessionId, (state) => {
@@ -12283,7 +12287,7 @@ function invalidateRemoteQueueConfirmations(deviceId?: string): void {
       if (deviceId && record.deviceId !== deviceId) continue;
       record.receiptEpoch = (record.receiptEpoch ?? 0) + 1;
       if (record.localDelivery?.checking && !record.accepted && isRemoteOptimisticSendRegistered(sessionId, record)) {
-        showRemoteQueueDelivery(sessionId, record, { state: 'unconfirmed' });
+        showRemoteQueueDelivery(sessionId, record, record.autoCheckDelivery ?? { state: 'unconfirmed' });
       }
     }
   }
@@ -12462,7 +12466,7 @@ async function retryRemotePendingMessage(sessionId: string, clientId: string, au
     } else {
       record.autoRecheckUntil = undefined;
     }
-    showRemoteQueueDelivery(sessionId, record, { state: 'unconfirmed' });
+    showRemoteQueueDelivery(sessionId, record, record.autoCheckDelivery ?? { state: 'unconfirmed' });
     return;
   }
   record.autoRecheckUntil = undefined;
@@ -12482,7 +12486,8 @@ function discardRemotePendingMessage(
   blockedCompanionDeviceId?: string,
 ): void {
   const record = remoteOptimisticSendRecords(sessionId)?.get(clientId);
-  if (!record || record.localDelivery !== delivery || delivery.checking || record.dispatching
+  if (!record || (record.localDelivery !== delivery && record.autoCheckDelivery !== delivery)
+      || delivery.checking || record.dispatching
       || record.accepted || !isRemoteOptimisticSendRegistered(sessionId, record)) return;
   if (blockedCompanionDeviceId !== undefined && (blockedCompanionDeviceId !== record.deviceId
     || !record.needsDeliveryProof || !remoteProjectsStore.hasUnverifiedOutboxOrigin(sessionId, record.deviceId, clientId))) return;

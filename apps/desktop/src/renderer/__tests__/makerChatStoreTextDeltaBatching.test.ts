@@ -7831,8 +7831,8 @@ describe('makerChatStore text delta batching', () => {
     },
   );
 
-  it.each(['timeout', 'interrupted'] as const)(
-    'keeps the auto-recovery window when a retry check is %s before the host recovers', async mode => {
+  it.each(['timeout', 'interrupted', 'discard after timeout', 'discard during check', 'discard after disconnect'] as const)(
+    'handles remote auto-recovery before the host recovers (%s)', async mode => {
       remoteProjectsStore.pinSessionOrigin('device-1', SESSION_ID);
       const sent: AgentInputQueuedMessage[] = [];
       let available = false;
@@ -7842,7 +7842,7 @@ describe('makerChatStore text delta batching', () => {
         if (channel === 'maker:input:get-projection') {
           projectionAttempts++;
           if (!sent.length) return projection(SESSION_ID, { inputDeliveryVersion: 1 });
-          if (mode === 'interrupted' && projectionAttempts === 3) {
+          if ((mode === 'interrupted' && projectionAttempts === 3) || (mode.startsWith('discard') && projectionAttempts === 4)) {
             await new Promise<void>(resolve => { interruptCheck = resolve; });
           }
           if (!available) throw new Error('[DEVICE_LINK_INVOKE_TIMEOUT] projection unavailable');
@@ -7868,6 +7868,28 @@ describe('makerChatStore text delta batching', () => {
       const clientId = sent[0]!.clientId;
       expect(projectionAttempts).toBe(2);
 
+      if (mode.startsWith('discard')) {
+        await vi.advanceTimersByTimeAsync(2_000);
+        const queue = () => makerChatStore.getSnapshot(SESSION_ID).pendingQueue;
+        const delivery = queue()[0]!.remoteDelivery!;
+        expect(delivery).toEqual({ state: 'unconfirmed' });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(interruptCheck).toBeDefined();
+        if (mode === 'discard after timeout') {
+          interruptCheck!();
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        if (mode === 'discard after disconnect') onPresenceChanged?.({ deviceId: 'device-1', online: false });
+        if (delivery.state === 'unconfirmed') makerChatStore.discardRemotePendingMessage(SESSION_ID, clientId, delivery);
+        expect(queue()).toHaveLength(0);
+        available = true;
+        interruptCheck!();
+        onPresenceChanged?.({ deviceId: 'device-1', online: true });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(sent).toHaveLength(1);
+        expect(queue()).toHaveLength(0);
+        return;
+      }
       if (mode === 'timeout') {
         await vi.advanceTimersByTimeAsync(1_500);
         expect(projectionAttempts).toBe(3);
