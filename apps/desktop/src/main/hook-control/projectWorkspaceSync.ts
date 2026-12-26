@@ -1,4 +1,3 @@
-import { projectKeyComparisonKey } from '../../shared/projectKeys.js';
 import type { ProjectCatalogEntry } from './projectWorkspaces.js';
 import { planProjectWorkspaces, releasedProjectNames } from './projectWorkspaces.js';
 import type { SlackHookStore } from './store.js';
@@ -12,7 +11,7 @@ export interface ProjectCatalogSnapshot {
 export interface ProjectWorkspaceSyncDeps {
   getStore(): SlackHookStore | null;
   loadCatalog(): Promise<ProjectCatalogSnapshot | null>;
-  registerDirectory?(directory: string): Promise<void>;
+  registerDirectory(directory: string, catalog: ProjectCatalogSnapshot): Promise<void>;
   onSynced(result: {
     changed: boolean;
     mappingChanged: boolean;
@@ -37,38 +36,30 @@ export function createProjectWorkspaceSync(deps: ProjectWorkspaceSyncDeps): Proj
     assertCurrent?.();
     const store = deps.getStore();
     if (!store) return;
-    let catalog: ProjectCatalogSnapshot | null = null;
     if (store.get().projectCatalogMigrated !== true) {
       const ready = await deps.loadCatalog();
       assertCurrent?.();
       if (!ready || !ready.isCurrent() || deps.getStore() !== store) return;
-      if (!deps.registerDirectory) {
-        const keyOf = (directory: string) => projectKeyComparisonKey(`local:${directory}`, process.platform) ?? directory;
-        const registered = new Set(ready.projects.map(project => keyOf(project.path)));
-        if (Object.values(store.get().workspaces).some(directory => !registered.has(keyOf(directory)))) return;
-        catalog = ready;
-      } else {
-        let failed = false;
-        for (const directory of Object.values(store.get().workspaces)) {
-          if (!ready.isCurrent() || deps.getStore() !== store) return;
-          assertCurrent?.();
-          try {
-            await deps.registerDirectory(directory);
-          } catch (err) {
-            failed = true;
-            deps.log.warn(
-              `project registration for a configured IM directory failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          }
-          assertCurrent?.();
+      let failed = false;
+      for (const directory of Object.values(store.get().workspaces)) {
+        if (!ready.isCurrent() || deps.getStore() !== store) return;
+        assertCurrent?.();
+        try {
+          await deps.registerDirectory(directory, ready);
+        } catch (err) {
+          failed = true;
+          deps.log.warn(
+            `project registration for a configured IM directory failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
-        if (failed) return;
+        assertCurrent?.();
       }
+      if (failed) return;
       if (!ready.isCurrent() || deps.getStore() !== store) return;
       assertCurrent?.();
       store.markProjectCatalogMigrated();
     }
-    catalog ??= await deps.loadCatalog();
+    const catalog = await deps.loadCatalog();
     assertCurrent?.();
     if (!catalog || !catalog.isCurrent() || deps.getStore() !== store) return;
     const state = store.get();

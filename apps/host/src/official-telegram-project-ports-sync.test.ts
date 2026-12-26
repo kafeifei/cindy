@@ -65,19 +65,20 @@ async function createProjectSyncFixture(
   }));
   restorePorts = bindImRuntimePorts({ readDefaults: () => structuredClone(IM_DEFAULT_SETTINGS) } as never);
   const stamp = getActiveDataOwnerPushStamp();
+  const hiddenProjects: string[] = [];
   const runtime = createHostOfficialTelegramRuntime({
-    owner: {}, ownerRoot, isCurrent: () => getActiveDataOwnerPushStamp().ownerGeneration === stamp.ownerGeneration,
+    owner: { client }, ownerRoot, isCurrent: () => getActiveDataOwnerPushStamp().ownerGeneration === stamp.ownerGeneration,
     assertWritable() {}, accountFingerprint: 'fixture-account', agents: [], deviceInfo: {},
     getAuthToken: async () => null, refreshAuthToken: async () => null, getTelegramUrl: () => '',
     createTransport: () => ({ send: () => false, close() {}, connect() {} }),
-    input: { profileHoldGeneration: () => 0 }, readHiddenProjects: () => [], listProviders: async () => [],
+    input: { profileHoldGeneration: () => 0 }, readHiddenProjects: () => hiddenProjects, listProviders: async () => [],
     publish() {}, isBusyForArchive: () => false,
   } as unknown as RuntimePorts);
   closeRuntime = () => runtime.close();
   runtime.start();
   const installed = getImProjectPorts();
   assert.ok(installed);
-  return { client, projectDir, runtime, installed };
+  return { client, projectDir, runtime, installed, hiddenProjects };
 }
 
 test('the official runtime syncs owner projects into the ports with no official channel enabled', async t => {
@@ -126,23 +127,35 @@ test('removing a project with no official channel enabled clears its shared pref
   assert.equal(getSharedProjectPref('alpha').permissionMode, null);
 });
 
-test('personal IM keeps legacy project defaults until the directory enters the catalog', async t => {
-  const { client, projectDir, runtime, installed } = await createProjectSyncFixture(t, 'project-legacy-owner', {
-    initialAliases: ['alpha'], alias: 'beta',
+for (const legacy of ['unregistered', 'missing', 'file', 'hidden']) {
+  test(`a ${legacy} legacy workspace does not block other project updates`, async t => {
+    const { client, projectDir, runtime, installed, hiddenProjects } = await createProjectSyncFixture(t, 'project-legacy-owner', {
+      initialAliases: ['alpha'], alias: 'beta',
+    });
+    if (legacy === 'hidden') hiddenProjects.push(`local:${projectDir}`);
+    else await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, projectDir));
+    if (legacy === 'missing' || legacy === 'file') fs.rmdirSync(projectDir);
+    if (legacy === 'file') fs.writeFileSync(projectDir, '');
+    const next = path.join(path.dirname(projectDir), 'newproj');
+    fs.mkdirSync(next);
+    await client.drizzle.insert(recentWorkdirs).values({ path: next, lastUsedAt: Date.now() });
+    setSharedProjectPref('alpha', { permissionMode: 'plan' });
+    writeImChatSettings('feishu', 'cli_legacy', 'oc_bound', { projectDir }, 'Bound');
+    if (legacy !== 'unregistered') runtime.officialSettings().store.setProviderEnabled('telegram', true);
+
+    await syncImProjectWorkspaces();
+    assert.equal(installed.projectWorkspaces().newproj, next);
+    assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, true);
+    if (legacy === 'unregistered') {
+      assert.deepEqual(installed.projectWorkspaces(), { beta: projectDir, newproj: next });
+      assert.equal(getSharedProjectPref('beta').permissionMode, 'plan');
+      assert.equal(imChatProjectDefaults('feishu', 'cli_legacy', 'g/oc_bound', projectDir)?.permissionMode, 'plan');
+    } else {
+      assert.deepEqual(installed.projectWorkspaces(), { newproj: next });
+    }
+    assert.equal(getSharedProjectPref('alpha').permissionMode, null);
+    await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, next));
+    await syncImProjectWorkspaces();
+    assert.equal(installed.projectWorkspaces().newproj, undefined);
   });
-  await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, projectDir));
-  setSharedProjectPref('alpha', { permissionMode: 'plan' });
-  writeImChatSettings('feishu', 'cli_legacy', 'oc_bound', { projectDir }, 'Bound');
-
-  await syncImProjectWorkspaces();
-  assert.deepEqual(installed.projectWorkspaces(), { alpha: projectDir });
-  assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, false);
-  assert.equal(getSharedProjectPref('alpha').permissionMode, 'plan');
-  assert.equal(imChatProjectDefaults('feishu', 'cli_legacy', 'g/oc_bound', projectDir)?.permissionMode, 'plan');
-
-  await client.drizzle.insert(recentWorkdirs).values({ path: projectDir, lastUsedAt: Date.now() });
-  await syncImProjectWorkspaces();
-  assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, true);
-  assert.deepEqual(installed.projectWorkspaces(), { beta: projectDir });
-  assert.equal(getSharedProjectPref('beta').permissionMode, 'plan');
-});
+}

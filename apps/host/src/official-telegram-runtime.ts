@@ -26,6 +26,9 @@ import {
   dialogueWorkspaceRootDir, dialogueWorkspaceRoots, ensureDialogueWorkspaceDir,
 } from '../../desktop/src/main/localDb/dialogueWorkspace.js';
 import type { CurrentDbClientSnapshot } from '../../desktop/src/main/localDb/client/current.js';
+import { upsertRecentWorkdir } from '../../desktop/src/main/localDb/ipc/recentWorkdirsCore.js';
+import { validateExistingLocalProjectDirectory, validateLocalProjectDirectory } from '../../desktop/src/main/projectDirectoryRoot.js';
+import { projectKeyComparisonKey } from '../../desktop/src/shared/projectKeys.js';
 import { sessions } from '../../desktop/src/main/localDb/schema.js';
 import { createMainI18n } from '../../desktop/src/main/i18n.js';
 import { createLogger } from '../../desktop/src/main/logger.js';
@@ -167,6 +170,27 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
       const workspaceSync = createProjectWorkspaceSync({
         getStore: activeStore,
         loadCatalog: () => trackProjectSync(readImProjectCatalog(ports.readHiddenProjects)),
+        async registerDirectory(directory, catalog) {
+          const lexical = validateLocalProjectDirectory(directory);
+          if (!lexical.ok || catalog.isRemoved(lexical.workingDir)) return;
+          const keyOf = (dir: string) => projectKeyComparisonKey(`local:${dir}`, process.platform) ?? dir;
+          const key = keyOf(lexical.workingDir);
+          if (catalog.projects.some(project => keyOf(project.path) === key)) return;
+          try {
+            const physical = await validateExistingLocalProjectDirectory(lexical.workingDir);
+            if (!physical.ok) return;
+          } catch (error) {
+            if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+            throw error;
+          }
+          const check = () => {
+            if (!catalog.isCurrent() || !activeStore()) throwIpcError('NOT_FOUND', 'Account changed');
+          };
+          check();
+          if (!await upsertRecentWorkdir(lexical.workingDir, Date.now(), process.platform, ports.owner.client, check)) {
+            throw new Error('Could not register the configured IM project');
+          }
+        },
         onSynced: result => {
           if (!activeStore()) return;
           connection.projectsChanged(result, { notify: Boolean(currentStore()) });
