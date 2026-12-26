@@ -2750,7 +2750,11 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     link: routedClient, teardown: () => teardownActiveLink(true), retireDirect: retireDesktopDirectRuntime,
     stopped: () => linkTornDown && !daemonEdgeState?.connected,
   });
-  bindSharedTaskCommands(sharedWiring.run, () => sharedWiring?.allowed() === true && isDeviceLinkStandby());
+  bindSharedTaskCommands(
+    sharedWiring.run,
+    () => sharedWiring?.allowed() === true && isDeviceLinkStandby(),
+    () => sharedWiring?.hasWriter() === true,
+  );
   if (sharedWiring.allowed() || isHostClientMode()) {
     unsubscribeStableSession = onAppSessionStable(() => syncWithAuthState(authManager.getAuthState().isAuthenticated));
     unsubscribeAuthState = authManager.onAuthStateChange((state) => syncWithAuthState(state.isAuthenticated));
