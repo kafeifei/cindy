@@ -22,7 +22,7 @@ vi.mock('@/hooks/useModelRouteDevices', () => ({ useModelRouteDevices: () => ({ 
 vi.mock('../useSettingsPluginEngines', () => ({ useSettingsPluginEngines: () => ({ hasSources: false }) }));
 vi.mock('@/components/new-chat/ModelSelector', () => ({
   ModelSelector: (props: ModelSelectorProps) => <>
-    <button disabled={!props.allowHostOwnDevice} onClick={() => props.onUnifiedSelect?.({
+    <button disabled={props.purpose !== 'remote-worker-default'} onClick={() => props.onUnifiedSelect?.({
       engine: 'codex', modelId: 'gpt-5.7', providerId: 'worker-only', effort: 'high', fast: false, favoriteUid: null,
       agentDevice: { deviceId: 'desk-2', name: 'Studio Mac' },
     })}>choose from own computer</button>

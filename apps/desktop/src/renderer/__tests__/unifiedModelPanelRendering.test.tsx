@@ -20,6 +20,7 @@ import { toggleModelGroupFavorite } from '@/features/model-groups/modelGroupFavo
 import { refreshModelGroups } from '@/features/model-groups/modelGroupsClient';
 import { BuddyModelPanel } from '@/components/settings/BuddyModelPanel';
 import { CollaborationSection } from '@/components/settings/CollaborationSection';
+import { RemoteWorkerModelField } from '@/components/settings/RemoteWorkerModelField';
 import * as settingsPluginEngines from '@/components/settings/useSettingsPluginEngines';
 import { BotModelChainEditor } from '@/features/bots/BotModelChainEditor';
 import type { BotModelRoute } from '../../shared/botModelChain';
@@ -73,7 +74,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 vi.mock('@/lib/scrollbarAutoHide', () => ({ flashScrollbar: vi.fn() }));
 vi.mock('@/hooks/useModelRouteDevices', () => ({
   useModelRouteDevices: ({ leadAgentDeviceId }: { leadAgentDeviceId?: string | null }) => ({
-    devices: leadAgentDeviceId ? [{ deviceId: leadAgentDeviceId, name: 'Shared models' }] : [],
+    devices: leadAgentDeviceId ? [{ deviceId: leadAgentDeviceId, name: 'Shared models' }] : linkedDevices.list ?? [],
     leadAgentDeviceId: leadAgentDeviceId ?? null,
   }),
 }));
@@ -6938,21 +6939,9 @@ it('requires a default model before copying it to a buddy', () => {
 });
 
 describe('another computer in background service mode', () => {
-  function renderRemoteDevice(
-    capabilities: readonly string[] | null,
-    purpose: 'chat' | 'task-config' | 'im-config' = 'chat',
-    extra: {
-      homeDeviceId?: string;
-      currentAgentDeviceId?: string;
-      allowHostOwnDevice?: boolean;
-      deviceId?: string;
-      deviceName?: string;
-    } = {},
-  ) {
+  function setupRemoteCatalog(capabilities: readonly string[] | null, deviceId: string, deviceName: string) {
     const baseOpenAi = providersRef.providers.find((provider) => (provider as ProviderView).id === 'openai') as ProviderView;
     const sibling = { ...baseOpenAi.models.codex![0]!, id: 'gpt-5.7', name: 'GPT-5.7', defaultEnabled: true };
-    const deviceId = extra.deviceId ?? 'desk-2';
-    const deviceName = extra.deviceName ?? 'Studio Mac';
     remoteProvidersRef.providers = [{ ...baseOpenAi, remoteInvocationEnabled: true, models: { codex: [sibling] } }];
     remoteProvidersRef.modelVisibilityOverrides = {};
     linkedDevices.list = [{ deviceId, name: deviceName, online: true }];
@@ -6976,6 +6965,22 @@ describe('another computer in background service mode', () => {
       linkedDevices.list = null;
       resetHostClientTargetsForTests();
     });
+  }
+
+  function renderRemoteDevice(
+    capabilities: readonly string[] | null,
+    purpose: 'chat' | 'task-config' | 'im-config' = 'chat',
+    extra: {
+      homeDeviceId?: string;
+      currentAgentDeviceId?: string;
+      allowHostOwnDevice?: boolean;
+      deviceId?: string;
+      deviceName?: string;
+    } = {},
+  ) {
+    const deviceId = extra.deviceId ?? 'desk-2';
+    const deviceName = extra.deviceName ?? 'Studio Mac';
+    setupRemoteCatalog(capabilities, deviceId, deviceName);
     const onUnifiedSelect = vi.fn();
     render(<ModelSelectorContent
       purpose={purpose}
@@ -7102,7 +7107,7 @@ describe('another computer in background service mode', () => {
     expect(onUnifiedSelect).not.toHaveBeenCalled();
   });
 
-  it('blocks computer groups in non-chat model pickers too', async () => {
+  function setupHostGroup() {
     providerGroupsTesting.reset();
     const command = vi.fn(async ({ action }: { action?: string }) => action === 'list' ? {
       openai: { strategy: 'balanced', autoSwitch: true, members: [
@@ -7126,6 +7131,39 @@ describe('another computer in background service mode', () => {
       providerGroupsTesting.reset();
       resetHostClientTargetsForTests();
     });
+    return command;
+  }
+
+  it.each(['desk-2', 'share:one', null])('saves a remote Worker default from catalog %s without routing to its source', async deviceId => {
+    if (deviceId) setupRemoteCatalog([], deviceId, 'Studio Mac');
+    const command = deviceId ? null : setupHostGroup();
+    const onChange = vi.fn(async () => true);
+    render(<RemoteWorkerModelField onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button'));
+    if (command) {
+      await waitFor(() => expect(command).toHaveBeenCalled());
+      await act(async () => {});
+    }
+    if (deviceId) {
+      const rail = await waitFor(() => {
+        const item = document.querySelector(`[data-rail-item="remote:${deviceId}:openai"]`);
+        if (!item) throw new Error('Missing remote catalog');
+        return item;
+      });
+      fireEvent.click(rail);
+    }
+    const name = deviceId ? 'GPT-5.7' : 'GPT-5.6';
+    await within(await screen.findByRole('listbox')).findByText(name);
+    const row = rowFor(name);
+    expect(row.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(row);
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({
+      agent: 'codex', model: name.toLowerCase(), effort: expect.any(String),
+    }));
+  });
+
+  it('blocks computer groups in non-chat model pickers too', async () => {
+    const command = setupHostGroup();
     const onUnifiedSelect = vi.fn();
     render(<ModelSelectorContent
       purpose="task-config"

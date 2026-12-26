@@ -730,6 +730,7 @@ export interface FollowOption {
 export type ModelSelectorPurpose =
   | 'chat'
   | 'task-config'
+  | 'remote-worker-default'
   | 'im-config'
   | 'one-shot'
   | 'model-only'
@@ -3602,7 +3603,7 @@ function ModelSelectorContentView({
             ].join('|')}
             query={query}
             narrowRows={narrowRows}
-            {...(hostClientMode ? { sourceBlockedReason } : {})}
+            {...(hostClientMode && purpose !== 'remote-worker-default' ? { sourceBlockedReason } : {})}
             sizeFromCatalog={purpose !== 'chat' && !quickConfig}
             compactEffortLabelOf={unifiedCompactEffortLabel}
             selected={followSession?.active || pluginModels?.active
@@ -4802,7 +4803,7 @@ export function ModelSelector({
     ? modelId : null;
   const triggerModelName = (nativeSourceRouteModelId ? sourceRouteCatalogName(nativeSourceRouteModelId) : undefined)
     ?? resolvedTriggerSource?.modelName ?? modelName;
-  const workerModelName = purpose === 'task-config' && modelId && triggerModelName
+  const workerModelName = (purpose === 'task-config' || purpose === 'remote-worker-default') && modelId && triggerModelName
     ? workerCatalogDisplayName(modelId, triggerModelName) : triggerModelName;
   const localizedName = workerModelName ? localizedModelName(workerModelName, t) : undefined;
   const triggerRemoteModelLoading =
