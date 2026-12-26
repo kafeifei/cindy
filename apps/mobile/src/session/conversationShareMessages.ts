@@ -1,12 +1,10 @@
+import { splitGhostDirective } from '@cindy/maker-shared/ghost-command';
 import type { NormalizedRemoteMessage } from '@/session/messageNormalize';
 import type {
   MobileMessageRenderItem,
   MobileWorkChildItem,
 } from '@/session/messageRenderModel';
-import {
-  conversationShareVisibleUserBody,
-  projectConversationShareMessage,
-} from '@/session/conversationShareProjection';
+import { projectConversationShareMessage } from '@/session/conversationShareProjection';
 import type { ConversationShareMessage } from '@/session/conversationShareWebViewHtml';
 import { isShareableMessage } from '@/session/shareSelectionStore';
 import {
@@ -15,6 +13,7 @@ import {
   LONG_USER_MESSAGE_COLLAPSED_LINES,
   LONG_USER_MESSAGE_VISUAL_LINE_THRESHOLD,
   MIN_HALF_WIDTH_UNITS_PER_VISUAL_LINE,
+  canFoldPluginDirective,
   mayExceedVisualLineThreshold,
 } from '@/session/userMessageCollapse';
 
@@ -44,6 +43,7 @@ export function collectConversationShareMessages(
   items: readonly MobileMessageRenderItem[],
   isBlockExpanded: (blockId: string) => boolean,
   isOwnUserMessage?: (message: NormalizedRemoteMessage) => boolean,
+  companion = false,
 ): ConversationShareMessage[] {
   const messages: ConversationShareMessage[] = [];
   const visit = (item: ConversationShareRenderItem): void => {
@@ -56,16 +56,17 @@ export function collectConversationShareMessages(
       const collapseThreshold = item.message.automationOrigin
         ? AUTOMATION_USER_MESSAGE_VISUAL_LINE_THRESHOLD
         : LONG_USER_MESSAGE_VISUAL_LINE_THRESHOLD;
-      const visibleBody = item.message.kind === 'user'
-        ? conversationShareVisibleUserBody(item.message.body)
-        : item.message.body;
+      const ghostSplit = canFoldPluginDirective(item.message, companion)
+        ? splitGhostDirective(item.message.body)
+        : null;
+      const visibleMessage = ghostSplit ? { ...item.message, body: ghostSplit.body } : item.message;
       const maxVisibleLines = item.message.kind === 'user'
-        && mayExceedVisualLineThreshold(visibleBody, collapseThreshold)
+        && mayExceedVisualLineThreshold(visibleMessage.body, collapseThreshold)
         ? item.message.automationOrigin
           ? AUTOMATION_USER_MESSAGE_COLLAPSED_LINES
           : LONG_USER_MESSAGE_COLLAPSED_LINES
         : undefined;
-      const projected = projectConversationShareMessage(clientId, item.message, {
+      const projected = projectConversationShareMessage(clientId, visibleMessage, {
         maxVisibleLines,
         visualLineCapacity: maxVisibleLines ? MIN_HALF_WIDTH_UNITS_PER_VISUAL_LINE : undefined,
       });

@@ -11,6 +11,7 @@ import type {
   MobileSubagentGroupItem,
   MobileWorkGroupItem,
 } from '@/session/messageRenderModel';
+import { truncateTextToVisualLines } from '@/session/userMessageCollapse';
 import type { NormalizedRemoteMessage } from '@/session/messageNormalize';
 
 function messageItem(
@@ -60,6 +61,29 @@ function projectedIds(
 }
 
 describe('collectConversationShareMessages', () => {
+  it('分享保留气泡未折叠的中继、草稿、左侧和伙伴消息中的插件指令', () => {
+    const body = expandGhostCommand('$art cat', [
+      { manifest: { id: 'art', name: 'Art', command: 'art' }, enabled: true },
+    ]);
+    expect(body).toContain('ghost_call');
+    const preview = truncateTextToVisualLines(body, 10, 24);
+    expect(preview).toContain('[插件指令]');
+    expect(preview).not.toBe(body);
+    const ordinary = messageItem('ordinary', 'user', { align: 'user', body });
+    const messages = collectConversationShareMessages([
+      messageItem('relay', 'user', {
+        align: 'agent', body, hookSource: { im: 'telegram', userText: body, userTextContent: true },
+      }),
+      messageItem('draft', 'user', { align: 'user', body, draftBody: 'raw-forwarded' }),
+      messageItem('left', 'user', { align: 'agent', body }),
+      ordinary,
+    ], () => false);
+    const companion = collectConversationShareMessages([ordinary], () => false, undefined, true);
+
+    expect([...messages, ...companion].map((message) => message.body))
+      .toEqual([preview, preview, preview, '$art cat', preview]);
+  });
+
   it('插件指令不计入未挂载用户消息的分享图收起判定', () => {
     const visibleBody = '$art\n' + Array.from({ length: 10 }, (_, index) => String(index)).join('\n');
     const expanded = expandGhostCommand(visibleBody, [
@@ -68,7 +92,7 @@ describe('collectConversationShareMessages', () => {
     expect(expanded).toContain('ghost_call');
 
     const [message] = collectConversationShareMessages([
-      messageItem('plugin-long', 'user', { body: expanded }),
+      messageItem('plugin-long', 'user', { align: 'user', body: expanded }),
     ], () => false);
 
     expect(message?.body).toBe(visibleBody);
