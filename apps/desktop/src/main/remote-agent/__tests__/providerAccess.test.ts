@@ -57,6 +57,27 @@ describe('resolveSharedProviderId', () => {
     expect(resolveSharedProviderId(candidateViews, allowed, 'claude-code', 'opus', null, { runtimeAxes: { effort: null, fastMode: false } })).toBe('spark');
   });
 
+  it.each([{}, { runtimeAxes: { effort: null, fastMode: false } }])('checks only the preferred provider for a shared model with %j', (context) => {
+    const allowed = vi.fn((id: string) => {
+      if (id === 'spark') throw createIpcError('PRECONDITION_FAILED', OWNER_TOKEN_LIMIT_UNREADABLE);
+      return true;
+    });
+    expect(resolveSharedProviderId([...views].reverse(), allowed, 'claude-code', 'opus', null, context)).toBe('xd');
+    expect(allowed.mock.calls).toEqual([['xd']]);
+  });
+
+  it('ignores an unreadable secondary provider when falling back to disabled models', () => {
+    const disabled = views.map(provider => ({
+      ...provider,
+      models: { 'claude-code': [{ id: 'opus', name: 'opus', disabled: true, efforts: [], defaultEffort: null }] },
+    })) as unknown as ProviderView[];
+    const allowed = (id: string) => {
+      if (id === 'spark') throw createIpcError('PRECONDITION_FAILED', OWNER_TOKEN_LIMIT_UNREADABLE);
+      return true;
+    };
+    expect(resolveSharedProviderId(disabled, allowed, 'claude-code', 'opus', null)).toBe('xd');
+  });
+
   it('still rejects unreadable fallback provider when no eligible provider can serve the model', () => {
     const disabledOpus = {
       ...view('xd', ['opus']),
