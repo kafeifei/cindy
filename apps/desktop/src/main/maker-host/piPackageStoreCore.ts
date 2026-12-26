@@ -2464,7 +2464,6 @@ async function inspectAllPackagesServed(
       if (pair.kind !== read.kind && pair.identity === identityAtStart) {
         const joined = await pair.pending.catch(() => undefined);
         if (joined && !joined.incomplete && !joined.superseded && !joined.identityMismatch) return joined;
-        // Retry independently with a new identity after the failed or invalidated walk.
         return inspectAllPackagesServed(startupTiming, { ...options, paletteRead: undefined });
       }
     }
