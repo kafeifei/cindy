@@ -103,7 +103,6 @@ interface PendingFile extends PendingImage {
 
 async function waitForFile<T>(file: PendingFile, request: Promise<T>, cleanup?: (value: T) => void) {
   const value = await Promise.race([request, file.cancelled]);
-  // IPC continues after cancellation. Only the losing request needs late cleanup.
   if (value === undefined && cleanup) void request.then(cleanup, () => undefined);
   return value;
 }
