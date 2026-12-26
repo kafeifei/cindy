@@ -2449,7 +2449,7 @@ function CreateWorkerPopoverForm({
       onNavigateToProviders: leadDeviceId || executionDeviceId || isSidebarWindow()
         ? undefined
         : (target) => {
-            onClose();
+            dismissPopover();
             navigate(providersSettingsPath(target));
           },
       modelMemory,
