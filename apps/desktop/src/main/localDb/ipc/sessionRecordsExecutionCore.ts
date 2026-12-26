@@ -436,6 +436,7 @@ export function createSessionPatcher<Owner>(effects: SessionPatchEffects<Owner>)
       archivedAt?: number | null;
       unusedOnly?: boolean;
       projectGuard?: ProjectArchiveGuard;
+      markHandledSilent?: boolean;
       preserveFiles?: boolean;
       linkedArchive?: { parentId: string; finish: () => Promise<boolean | void> };
     } = {},
@@ -501,6 +502,13 @@ export function createSessionPatcher<Owner>(effects: SessionPatchEffects<Owner>)
       if (patch.title !== undefined) {
         setObj.titleSource = 'user';
       }
+      if (
+        options.markHandledSilent === true &&
+        patch.inboxHandled !== undefined &&
+        !(patch.inboxHandled && typeof patch.inboxHandled === 'object')
+      ) {
+        setObj.lastTurnInboxPolicy = 'silent';
+      }
       checkArchiveNotBusy();
       const guardedTerminal = !!options.delivery && (patch.status === 'archived' || patch.status === 'deleted');
       const noteTitle = () => {
@@ -531,9 +539,9 @@ export function createSessionPatcher<Owner>(effects: SessionPatchEffects<Owner>)
         const terminal = patch.status === 'archived' || patch.status === 'deleted';
         if (terminal) {
           if (typeof dbClient.tx === 'function') {
-            const { status: _status, archivedAt: _archivedAt, ...nonTerminalPatch } = setObj;
+            const { status: _status, archivedAt: _archivedAt, snoozedAt: _snoozedAt, snoozedUntil: _snoozedUntil, ...nonTerminalPatch } = setObj;
             if (!guardedTerminal) await writeSessionPatch(db, sessionId, nonTerminalPatch, undefined);
-            const { snoozedAt: _snoozedAt, snoozedUntil: _snoozedUntil, ...metadata } = nonTerminalPatch;
+            const metadata = nonTerminalPatch;
             beforeWrite();
             deletedSideChats = await setTerminalSessionStatus(dbClient, sessionId, patch.status as 'archived' | 'deleted', {
               idleArchiveCutoff: options.idleArchiveCutoff,
@@ -623,7 +631,12 @@ export function createSessionPatcher<Owner>(effects: SessionPatchEffects<Owner>)
         ...(patch.status === 'active' && { lastTurnInboxPolicy: updated.lastTurnInboxPolicy }),
       } : {};
       const { inboxHandled, ...fieldPatch } = patch;
-      const handledPatch = inboxHandled !== undefined ? { inboxHandledAt: updated.inboxHandledAt } : {};
+      const handledPatch = inboxHandled !== undefined
+        ? {
+            inboxHandledAt: updated.inboxHandledAt,
+            ...(setObj.lastTurnInboxPolicy !== undefined ? { lastTurnInboxPolicy: updated.lastTurnInboxPolicy } : {}),
+          }
+        : {};
       const broadcastPatch =
         fieldPatch.pinnedAt === undefined ? fieldPatch : {
           ...fieldPatch, pinnedAt: updated.pinnedAt, ...(updated.pinnedAt == null && { summary: null }),

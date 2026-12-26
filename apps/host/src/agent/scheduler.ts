@@ -69,6 +69,7 @@ import {
   throwIfScheduleCallAborted,
   waitForSchedulerReady,
 } from './scheduler-call-context.js';
+import { deviceName } from '../../../desktop/src/main/device-link/deviceName.js';
 import { runOutsideDeviceLinkInvokeContext } from '../../../desktop/src/main/device-link/invoke-context.js';
 import { getHostNewTaskDraftSelection } from './remote-draft-preferences.js';
 import { createHostQuietRunArchive } from './scheduler-quiet-archive.js';
@@ -106,6 +107,7 @@ export interface HostSchedulerPorts extends TaskPorts {
     & Partial<Pick<ModelGroupSessionStart, 'attach'>>;
   resolveBoundModelGroup: NonNullable<ConstructorParameters<typeof MakerScheduleRunner>[0]['resolveBoundModelGroup']>;
   commitBoundModelGroupDecision: NonNullable<ConstructorParameters<typeof MakerScheduleRunner>[0]['commitBoundModelGroupDecision']>;
+  remoteSourceName: NonNullable<ConstructorParameters<typeof MakerScheduleRunner>[0]['remoteSourceName']>;
   applyPiModelSelectionUnderLock(assertWritable: () => void, ...args: Parameters<ApplyPiModelSelection>): ReturnType<ApplyPiModelSelection>;
   readAutoReviewHistory: NonNullable<ConstructorParameters<typeof MakerScheduleRunner>[0]['readAutoReviewHistory']>;
   prepareBoundTaskForSend?(sessionId: string, options: {
@@ -332,6 +334,7 @@ export function createHostScheduler(ports: HostSchedulerPorts) {
           modelGroupStart: ports.modelGroupStart,
           resolveBoundModelGroup: (request) => ports.resolveBoundModelGroup(request),
           commitBoundModelGroupDecision: (decisionId) => ports.commitBoundModelGroupDecision(decisionId),
+          remoteSourceName: (agentDeviceId) => ports.remoteSourceName(agentDeviceId),
           ...(ports.recoverBoundModelGroup ? {
             recoverBoundModelGroup: (sessionId: string, modelGroupId: string, signal?: AbortSignal) => {
               assertFireWritable();
@@ -459,13 +462,14 @@ export function createHostScheduler(ports: HostSchedulerPorts) {
             return {
               hasTarget: delivery.targetRoute !== null,
               finish: delivery.finish,
-              advancePersistentBinding: delivery.advancePersistentBinding,
+              advanceHostScheduleUpdate: delivery.advanceHostScheduleUpdate,
             };
           },
           didSystemSuspendSince: () => undefined,
           terminalErrorText,
           billingWaitMessage: () => i18n.t('scheduler.billingWait'),
           remotePiNotFoundHint: () => i18n.t('scheduler.remotePiNotFoundHint'),
+          describeAgentDevice: deviceId => deviceId ? null : deviceName(),
           shouldApplyExclusiveProviderRerouteLive,
           createMessage: (...args) => {
             assertOwner();
@@ -911,6 +915,7 @@ export function createHostScheduler(ports: HostSchedulerPorts) {
         supportsScheduleModelGroup: ready,
         supportsScheduleGroupDelivery: ready,
         supportsSchedulePluginEventTrigger: ready,
+        supportsScheduleWebhookMaxRuns: ready,
         supportsScheduleDesktopNotification,
       };
     },
