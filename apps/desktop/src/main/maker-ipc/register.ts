@@ -9552,7 +9552,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       cancelCoveredStartupContinuation(sessionId);
       agentInputCoordinatorHolder?.cancelLiveQuotaRecovery(sessionId);
       usageLimitAutoResume.noteUserAction(sessionId);
-      agentInputCoordinatorHolder?.cancelUsageLimitWait(sessionId);
+      agentInputCoordinatorHolder?.cancelUsageLimitWaitIfPresent(sessionId);
       providerGroupService?.noteUserAction(sessionId);
       cancelPendingRemoteStart(sessionId);
     },
@@ -9564,7 +9564,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     cancelCoveredStartupContinuation(sessionId);
     agentInputCoordinatorHolder?.cancelLiveQuotaRecovery(sessionId);
     usageLimitAutoResume.noteUserAction(sessionId);
-    agentInputCoordinatorHolder?.cancelUsageLimitWait(sessionId);
+    agentInputCoordinatorHolder?.cancelUsageLimitWaitIfPresent(sessionId);
     providerGroupService?.noteUserAction(sessionId);
   });
   disposePiPackagesChangedBroadcast?.();
