@@ -33,6 +33,7 @@ export interface ProviderErrorClassification {
 }
 
 export interface ProviderErrorInput {
+  isCatalogRequest?: boolean;
   status?: number;
   bodyText?: string;
   networkErrorCode?: string;
@@ -128,7 +129,9 @@ export function classifyProviderError(input: ProviderErrorInput): ProviderErrorC
   }
   if (status === 429 || status === 529) return { code: 'RATE_LIMITED', retryable: true, detail };
   if (status === 404) {
-    if (MODEL_NOT_FOUND_RE.test(body)) return { code: 'MODEL_NOT_FOUND', retryable: false, detail };
+    if (!input.isCatalogRequest && MODEL_NOT_FOUND_RE.test(body)) {
+      return { code: 'MODEL_NOT_FOUND', retryable: false, detail };
+    }
     return { code: 'ENDPOINT_NOT_FOUND', retryable: false, detail };
   }
   if (status === 400 || status === 422) {
