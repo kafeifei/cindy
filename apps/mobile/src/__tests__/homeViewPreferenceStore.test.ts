@@ -249,7 +249,6 @@ describe('homeViewPreferenceStore', () => {
         selectedDeviceDirectory: relayDirectory,
       });
 
-      // Mirror syncOwner() resetting the active route while async relay storage loads.
       setActiveSelfHostedRelay(null);
       setSelfHostedRelayLoading(true);
       const readPromise = readHomeViewPreferences(OWNER, savedOwner);
@@ -263,7 +262,6 @@ describe('homeViewPreferenceStore', () => {
       setSelfHostedRelayLoading(false);
       await expect(readPromise).resolves.toMatchObject({ selectedDevice });
 
-      // Once loading finishes on the official directory, the relay selection remains isolated.
       setActiveSelfHostedRelay(null);
       setSelfHostedRelayLoading(true);
       const officialRead = readHomeViewPreferences(OWNER, savedOwner);
