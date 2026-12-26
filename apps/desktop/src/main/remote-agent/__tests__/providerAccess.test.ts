@@ -9,6 +9,8 @@ import { providerShareGuestPeer } from '@cindy/device-link';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { startRemoteAgentSession } from '../controller/startRemote';
+import { createIpcError } from '../../../shared/ipc-errors';
+import { OWNER_TOKEN_LIMIT_UNREADABLE } from '../../../shared/providerShareBudget';
 import { createGuestProviderRouteBinder, guestProviderModelIds, resolveGuestProviderId, resolveSharedProviderId } from '../host/providerAccess';
 import { createRemoteAgentHost, type HostedStartInput } from '../host/runHost';
 import { captureGuestRequestUsage, checkGuestProviderModel, guestProviderModelAllowed, guestProviderRouteForToken, resetGuestProviderRoutesForTest } from '../../maker-host/guest-provider-route-store';
@@ -27,6 +29,16 @@ const view = (id: string, models: string[]): ProviderView => ({
 describe('resolveSharedProviderId', () => {
   const views = [view('xd', ['opus']), view('spark', ['opus', 'sonnet'])];
   const sharedOnly = (allowed: string[]) => (providerId: string) => allowed.includes(providerId);
+
+  it.each([{}, { runtimeAxes: { effort: null, fastMode: false } }])('isolates unreadable limits to providers offering the requested model with %j', (context) => {
+    const allowed = (id: string) => {
+      if (id === 'xd') throw createIpcError('PRECONDITION_FAILED', OWNER_TOKEN_LIMIT_UNREADABLE);
+      return true;
+    };
+    expect(resolveSharedProviderId(views, allowed, 'claude-code', 'sonnet', null, context)).toBe('spark');
+    expect(() => resolveSharedProviderId(views, allowed, 'claude-code', 'opus', 'xd', context)).toThrow(OWNER_TOKEN_LIMIT_UNREADABLE);
+    expect(() => resolveSharedProviderId([views[0]!], allowed, 'claude-code', 'opus', null, context)).toThrow(OWNER_TOKEN_LIMIT_UNREADABLE);
+  });
 
   it('only accepts an explicit source this computer opened for remote use', () => {
     expect(resolveSharedProviderId(views, sharedOnly(['spark']), 'claude-code', 'opus', 'spark')).toBe('spark');

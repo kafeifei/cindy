@@ -2,6 +2,7 @@ import {
   actualSourceIdForModel,
   findCatalogModel,
   effectiveSourceIdForModel,
+  providerOffersModel,
   type AgentKind,
   type ProviderView,
 } from '@cindy/model-providers';
@@ -127,8 +128,13 @@ export function resolveSharedProviderId(
   providerId: string | null | undefined,
   context: { runtimeAxes?: Pick<Parameters<typeof resolveSessionRuntimeAxes>[0], 'effort' | 'fastMode'>; actualModel?: string } = {},
 ): string | null {
+  if (providerId && !context.runtimeAxes) {
+    return isAllowed(providerId) && views.some((view) => view.id === providerId) ? providerId : null;
+  }
+  // Admission can throw on an unreadable limit, so exclude unrelated providers first.
+  const candidates = views.filter(view =>
+    (providerId ? view.id === providerId : providerOffersModel(view, model, kind)) && isAllowed(view.id));
   if (context.runtimeAxes) {
-    const candidates = views.filter(view => (!providerId || view.id === providerId) && isAllowed(view.id));
     const selected = effectiveSourceIdForModel(candidates, providerId, model, kind);
     if (selected) {
       const offered = findCatalogModel(candidates.find(view => view.id === selected), model, kind, { exact: true });
@@ -142,12 +148,8 @@ export function resolveSharedProviderId(
     }
     return selected;
   }
-  if (providerId) {
-    return isAllowed(providerId) && views.some((view) => view.id === providerId) ? providerId : null;
-  }
-  const shared = views.filter((view) => isAllowed(view.id));
-  return effectiveSourceIdForModel(shared, null, model, kind)
-    ?? actualSourceIdForModel(shared, null, model, kind);
+  return effectiveSourceIdForModel(candidates, null, model, kind)
+    ?? actualSourceIdForModel(candidates, null, model, kind);
 }
 
 export function resolveGuestProviderId(
