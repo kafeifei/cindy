@@ -620,7 +620,6 @@ export function startCompanionCloud(input: {
       const run = readPreference(api, actorId, COMPANION_SESSION_CLEAR_KEY)
         .then(row => {
           const received = row ? parseCompanionSessionClear(row.value) : null;
-          // Concurrent refreshes can finish out of order.
           const known = remoteClearCache.get(actorId)?.clearedAt;
           const clearedAt = known != null && (received === null || received < known) ? known : received;
           if (generation === roomHistoryGeneration) {
@@ -2142,7 +2141,6 @@ export function startCompanionCloud(input: {
       }, { before, reportFailure: reportRoomScanFailure }).then(result => {
         if (!current()) return null;
         if (result.failed) return result;
-        // A search or transcript refresh may have observed a clear while pages were loading.
         const latest = knownBoundary();
         if (latest != null && (clearedAt == null || latest > clearedAt)) {
           result = { ...result, messages: result.messages.filter(message => message.createdAt > latest) };
