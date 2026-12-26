@@ -43,7 +43,6 @@ export function createProjectWorkspaceSync(deps: ProjectWorkspaceSyncDeps): Proj
       assertCurrent?.();
       if (!ready || !ready.isCurrent() || deps.getStore() !== store) return;
       if (!deps.registerDirectory) {
-        // Host must leave migration pending until every legacy directory has been registered.
         const keyOf = (directory: string) => projectKeyComparisonKey(`local:${directory}`, process.platform) ?? directory;
         const registered = new Set(ready.projects.map(project => keyOf(project.path)));
         if (Object.values(store.get().workspaces).some(directory => !registered.has(keyOf(directory)))) return;
