@@ -1094,7 +1094,6 @@ function ModelSelectorContentView({
   recordRecentUsage = false,
   quickConfig,
   purpose,
-  localOnlyReason,
   allowHostOwnDevice = false,
   selectedFavoriteUid = null,
   onSessionFavoriteAnchorChange,
@@ -1877,6 +1876,9 @@ function ModelSelectorContentView({
   const selfDeviceId = remoteAgent?.selfDeviceId ?? null;
   const currentAgentDeviceId = remoteAgent?.currentAgentDeviceId ?? null;
   const { clientMode: hostClientMode, agentDeviceUnavailable, providerGroupsUnavailable } = useHostClientTargets();
+  // Only task routes execute against the selected source. Model defaults may just borrow its catalog.
+  const selectsTaskRoute = purpose === 'chat' || purpose === 'task-config' || purpose === 'im-config'
+    || purpose === 'one-shot' || purpose === 'route-source';
   const sourceBlockedReason = useCallback(
     (targetDeviceId: string | null, providerId: string): string | undefined => {
       if (homeDeviceId) return undefined;
@@ -3604,7 +3606,7 @@ function ModelSelectorContentView({
             ].join('|')}
             query={query}
             narrowRows={narrowRows}
-            {...(hostClientMode && purpose !== 'remote-worker-default' && localOnlyReason !== 'subagent-in-parent-task'
+            {...(hostClientMode && selectsTaskRoute
               ? { sourceBlockedReason }
               : {})}
             sizeFromCatalog={purpose !== 'chat' && !quickConfig}

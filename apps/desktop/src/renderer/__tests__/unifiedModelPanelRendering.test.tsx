@@ -21,6 +21,7 @@ import { refreshModelGroups } from '@/features/model-groups/modelGroupsClient';
 import { BuddyModelPanel } from '@/components/settings/BuddyModelPanel';
 import { CollaborationSection } from '@/components/settings/CollaborationSection';
 import { RemoteWorkerModelField } from '@/components/settings/RemoteWorkerModelField';
+import { PluginTaskPrefs } from '@/cindy-brain/PluginTaskPrefs';
 import { SubagentModelSectionView } from '@/components/settings/SubagentModelSection';
 import * as settingsPluginEngines from '@/components/settings/useSettingsPluginEngines';
 import { BotModelChainEditor } from '@/features/bots/BotModelChainEditor';
@@ -7161,6 +7162,26 @@ describe('another computer in background service mode', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({
       agent: 'codex', model: name.toLowerCase(), effort: expect.any(String),
     }));
+  });
+
+  it('saves a local text-only plugin model even when its provider has a computer group', async () => {
+    const command = setupHostGroup();
+    const setErrandConfig = vi.fn(async () => ({}));
+    vi.stubGlobal('electronAPI', {
+      ...window.electronAPI,
+      ghosts: { errandPrefsSync: () => ({ config: {}, ready: true }), setErrandConfig },
+    });
+    render(<PluginTaskPrefs ghostId="text-only" showTaskRows={false} />);
+    fireEvent.click(screen.getAllByRole('button')[0]!);
+    await waitFor(() => expect(command).toHaveBeenCalled());
+    await act(async () => {});
+    await within(await screen.findByRole('listbox')).findByText('GPT-5.6');
+    const row = rowFor('GPT-5.6');
+    expect(row.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(row);
+    await waitFor(() => expect(setErrandConfig).toHaveBeenCalledWith('text-only', expect.objectContaining({
+      agentKind: 'codex', providerId: 'openai', model: 'gpt-5.6', agentDeviceId: null,
+    })));
   });
 
   it('keeps the subagent model setting selectable when a local provider has a computer group', async () => {
