@@ -5,7 +5,7 @@ import path from 'node:path';
 import { throwIpcError } from '../../../../desktop/src/main/utils/ipcValidate.js';
 import type { User } from '../../../../desktop/src/shared/authUser.js';
 import { ORGANIZATION_REVIEW_ID_PREFIX, type OrganizationReviewSnapshot } from '../../../../desktop/src/shared/pluginAuthor.js';
-import type { PluginReviewUpdate } from '../../../../desktop/src/shared/pluginContributions.js';
+import type { ContributionTransferView, PluginReviewUpdate } from '../../../../desktop/src/shared/pluginContributions.js';
 import type { ActiveAppSession } from '../../../../desktop/src/main/appSessionState.js';
 import type { GhostManager } from '../../../../desktop/src/main/cindy-brain/GhostManager.js';
 import type { ConnectionTokenProvider } from '../../../../desktop/src/main/cindy-brain/connectionTokenProvider.js';
@@ -180,7 +180,7 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
   const reviewFlights = new Map<string, { request: HeldRequest; task: Promise<PluginReviewUpdate[]> }>();
   const pending = new Set<Promise<unknown>>();
   const activeSubmissions = new Map<string, PromiseWithResolvers<void>>();
-  const submissionControllers = new Map<string, { controller: AbortController; owner: string; onSettled?: () => void }>();
+  const submissionControllers = new Map<string, { controller: AbortController; owner: string }>();
   const pendingReleases = new Set<Promise<void>>();
   let closed = false;
   const withSubmissionSignal = (signal?: AbortSignal | null) => {
@@ -248,26 +248,16 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
     tempDir: ports.tempDir,
   });
 
-  function notifySettled(id: string): void {
-    const active = submissionControllers.get(id);
-    if (!active?.onSettled) return;
-    const cb = active.onSettled;
-    active.onSettled = undefined;
-    cb();
-  }
-
   function settleSubmission(id: string): void {
     const waiter = activeSubmissions.get(id);
     if (waiter) {
       activeSubmissions.delete(id);
       waiter.resolve();
     }
-    notifySettled(id);
     submissionControllers.delete(id);
   }
 
   function releasePreparedContribution(id: string): Promise<void> {
-    notifySettled(id);
     const work = prepared.releasePreparedContribution(id);
     const settled = work.then(() => undefined, () => undefined).finally(() => {
       pendingReleases.delete(settled);
@@ -617,7 +607,7 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
     preparedId: string,
     assertCaller?: () => Promise<void>,
     scope?: ContributionRuntimeScope,
-    hooks?: { onAdmitted?: () => void; onPreAdmissionReject?: () => void; onPrepareDispatch?: () => void; onCommitDispatch?: () => void; onSettled?: () => void },
+    hooks?: { onPreAdmissionReject?: () => void; onPrepareDispatch?: () => void; onCommitDispatch?: () => void; onSettled?: (operation: ContributionTransferView['operation']) => void },
   ) {
     if (closed) throwIpcError('PRECONDITION_FAILED', 'Contribution runtime disposed');
     if (activeSubmissions.has(preparedId)) {
@@ -627,7 +617,7 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
     const waiter = Promise.withResolvers<void>();
     const controller = new AbortController();
     activeSubmissions.set(preparedId, waiter);
-    submissionControllers.set(preparedId, { controller, owner, onSettled: hooks?.onSettled });
+    submissionControllers.set(preparedId, { controller, owner });
     const guardedCaller = async () => {
       prepared.assertContributionOwner(owner);
       if (controller.signal.aborted) throwIpcError('MUTATION_CANCELLED', 'Submission stopped');
@@ -639,9 +629,8 @@ export function createHostPluginContribRuntime(ports: HostPluginContribPorts) {
     try {
       const view = await submissionSignals.run(controller.signal, () =>
         submissionDispatchHooks.run(dispatchHooks, () =>
-          contributions.submitContribution(preparedId, guardedCaller, scope)));
+          contributions.submitContribution(preparedId, guardedCaller, scope, hooks?.onSettled)));
       if (view.localId !== preparedId) settleSubmission(preparedId);
-      else hooks?.onAdmitted?.();
       return view;
     } catch (error) {
       hooks?.onPreAdmissionReject?.();

@@ -66,12 +66,12 @@ interface Precheck {
 }
 
 interface Claim {
-  id: string;
+  // Transfer views expire after 30 minutes, but unresolved operations still need reconciliation.
+  settledOperation?: Pick<NonNullable<ContributionTransferView['operation']>, 'status' | 'operationId'>;
   connection: symbol;
   registrationSignal: AbortSignal;
   owner: string;
   writer: Writer;
-  admitted: boolean;
   prepareDispatched: boolean;
   commitDispatched: boolean;
 }
@@ -87,21 +87,16 @@ function recoveryCheck(previous: Claim | undefined, connection: symbol, writer: 
   grant: Grant) {
   if (!previous) return;
   if (previous.writer !== writer) unavailable();
-  const { contributions, prepared } = writer.runtime;
-  const prior = contributions.contributionTransferStatus(previous.id);
-  if (prior.stage !== 'complete') unavailable();
-  if (!prior.operation) {
-    if (previous.admitted && !previous.prepareDispatched) return;
-    unavailable();
-  }
-  if (terminal(prior.operation.status)) return;
-  if (previous.owner !== entry.owner) unavailable();
-  const { operationId } = prior.operation;
+  const { prepared } = writer.runtime;
+  prepared.assertContributionOwner(previous.owner);
+  const operation = previous.settledOperation;
+  if (!operation || previous.owner !== entry.owner) unavailable();
+  const { operationId } = operation;
   const account = createHash('sha256').update(prepared.contributionAccountKey()).digest('hex');
   const file = path.join(writer.ownerDataDir(), 'plugin-contributions', 'pending-' + account + '.v1.json');
   const journal = createContributionJournal({ file: () => file, writable: unavailable });
   const pending = () => journal.pendingCommits(entry.owner).filter(row => row.request.target.ghostId === entry.summary.ghostId);
-  if (prior.operation.status === 'awaiting_upload' && !previous.commitDispatched && pending().length === 0) return;
+  if (operation.status === 'awaiting_upload' && !previous.commitDispatched && pending().length === 0) return;
   if (previous.connection !== connection && !previous.registrationSignal.aborted) unavailable();
   function checkPending() {
     grant.assertCurrent();
@@ -384,7 +379,6 @@ export function createContributionOwnerCore(ports: {
           let cancelled = false;
           let dispatchSettled = false;
           let stop = () => {};
-          let settleClaim: (() => unknown) = () => {};
           try {
             await runtime.prepared.assertPreparedContent(entry);
             assertActive();
@@ -399,24 +393,12 @@ export function createContributionOwnerCore(ports: {
             reconcile = recoveryCheck(previousClaim, connection, writer, verified, grant);
 
             const claim: Claim = {
-              id,
               connection,
               registrationSignal,
               owner: verified.owner,
               writer,
-              admitted: false,
               prepareDispatched: Boolean(reconcile),
               commitDispatched: Boolean(reconcile),
-            };
-            settleClaim = () => {
-              const view = api.contributionTransferStatus(id);
-              if (view.stage === 'complete') active.delete(id);
-              if (claims.get(draft.ghostId) === claim && view.stage === 'complete' &&
-                  ((view.operation && terminal(view.operation.status)) ||
-                    (!view.operation && claim.admitted && !claim.prepareDispatched))) {
-                claims.delete(draft.ghostId);
-              }
-              return view;
             };
             stop = () => {
               if (cancelled) return;
@@ -426,7 +408,7 @@ export function createContributionOwnerCore(ports: {
             origin.contribution(id, {
               current,
               dispatched: () => dispatchSettled,
-              status: settleClaim,
+              status: () => api.contributionTransferStatus(id),
               cancel() {
                 if (cancelled) unavailable();
                 let completed = false;
@@ -475,17 +457,17 @@ export function createContributionOwnerCore(ports: {
               assertCurrent() { live(); grant.assertCurrent(); writer.assertInstallationReadable(draft.ghostId); },
               assertDeliveryCurrent() { live(); grant.assertDeliveryCurrent(); },
             }, {
-              onAdmitted() { claim.admitted = true; },
               onPreAdmissionReject() { preAdmissionRejected = true; },
               onPrepareDispatch() { claim.prepareDispatched = true; },
               onCommitDispatch() { claim.commitDispatched = true; },
-              onSettled() {
+              onSettled(operation) {
+                active.delete(id);
                 if (claims.get(draft.ghostId) !== claim) return;
-                try {
-                  settleClaim();
-                } catch (error) {
-                  if (isIpcError(error) && (error.code === 'OWNER_CHANGED' || error.code === 'NOT_FOUND')) return;
+                if (operation ? terminal(operation.status) : !claim.prepareDispatched) {
+                  claims.delete(draft.ghostId);
+                  return;
                 }
+                if (operation) claim.settledOperation = { operationId: operation.operationId, status: operation.status };
               },
             });
             if (started.localId !== id) unavailable();
