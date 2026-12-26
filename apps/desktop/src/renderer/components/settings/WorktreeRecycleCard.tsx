@@ -347,7 +347,6 @@ export function WorktreeRecycleCard() {
       }
     });
     const offWorktree = window.electronAPI?.onWorktreeChanged?.(() => {
-      // Local controls broadcast before returning. Their final refresh covers these changes.
       if (localControl.current) localControl.current = 'changed';
       else void refresh('local');
     });
