@@ -1422,6 +1422,39 @@ describe('MakerScheduleRunner queued dispatch (busy bound session)', () => {
     expect(opts.prepareModelPreferences).toHaveBeenCalledOnce();
   });
 
+  it('preserves disabled fastMode when refreshing a bound queued group route', async () => {
+    const h = createSessionHarness(async () => ({ accepted: true }));
+    const route = { agentKind: 'pi' as const, model: 'group-model', providerId: 'group-source' };
+    Object.assign(h.session, { agentKind: route.agentKind, model: route.model });
+    mocks.getSessionProvider.mockReturnValue(route.providerId);
+    const queue = createQueueHarness({ busy: true });
+    const { runner } = createRunnerHarness(h.session, queue.deps, {
+      metaModel: route.model,
+      metaFastMode: true,
+      resolveBoundModelGroup: async () => ({ kind: 'route', route: { ...route, agentDeviceId: null } }),
+      acquirePendingAgentSwitch: async (_id, _signal, selection) => {
+        if (!selection) throw new Error('Expected a group selection');
+        return { release: vi.fn(), selection };
+      },
+      modelGroupStart: {
+        prepare: async () => null,
+        canRoute: async () => true,
+        exists: async () => true,
+        isBound: () => true,
+      },
+    });
+    const fire = runner.fire(heartbeatSchedule({
+      ...route, modelGroup: 'g', modelAgentKind: 'pi', fastMode: false, recurring: false,
+    }), createFireContext());
+    await vi.waitFor(() => expect(queue.enqueueCalls).toHaveLength(1));
+    await queue.accept();
+    await vi.waitFor(() => expect(h.listenerCount()).toBe(1));
+    h.emit({ type: 'done', data: {}, source: 'pi' });
+    await expect(fire).resolves.toMatchObject({ sessionId: SESSION_ID });
+    expect(mocks.setSessionFastMode).toHaveBeenLastCalledWith(SESSION_ID, false);
+    expect(mocks.backfillSessionMeta.mock.calls.at(-1)?.[2]).toMatchObject({ fastMode: false });
+  });
+
   it.each([
     { override: { effort: 'high' as const, fastMode: false }, ownerFastMode: true },
     { override: { effort: 'high' as const, fastMode: false }, ownerFastMode: 'ultrafast' as const },
