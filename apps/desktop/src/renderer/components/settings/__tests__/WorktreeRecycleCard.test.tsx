@@ -44,6 +44,56 @@ it('collapses paused recycle failures into a summary row, expands details on dem
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 });
 
+it('clears a paused row and its summary on a maintenance broadcast without refocusing', async () => {
+  const row = { id: 'resource', generation: 'g1', name: 'fixture', path: '/fixture', state: 'paused', reason: 'integrity', failures: 3 };
+  const list = vi.fn().mockResolvedValueOnce([row]).mockResolvedValue([]);
+  const unsubscribe = vi.fn();
+  let changed: ((payload: { sessionId: string }) => void) | undefined;
+  Object.defineProperty(window, 'electronAPI', {
+    value: {
+      worktreeRecycle: { list, control: vi.fn() },
+      onWorktreeChanged: (callback: NonNullable<typeof changed>) => {
+        changed = callback;
+        return unsubscribe;
+      },
+    },
+    configurable: true,
+  });
+  const view = render(<WorktreeRecycleCard />);
+  await screen.findByText('settings.worktreeRecycle.attentionSummary');
+  fireEvent.click(screen.getByRole('button', { name: 'settings.worktreeRecycle.showDetails' }));
+  expect(screen.getByText('fixture')).toBeTruthy();
+  expect(list).toHaveBeenCalledTimes(1);
+
+  await act(async () => { changed?.({ sessionId: '' }); });
+  expect(screen.queryByText('fixture')).toBeNull();
+  expect(screen.queryByText('settings.worktreeRecycle.attentionSummary')).toBeNull();
+  expect(list).toHaveBeenCalledTimes(2);
+  view.unmount();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it('coalesces worktree changes during a read without reloading the remote ledger', async () => {
+  const initial = Promise.withResolvers<never[]>();
+  const list = vi.fn().mockReturnValueOnce(initial.promise).mockResolvedValue([]);
+  const ledgerList = vi.fn().mockResolvedValue({ records: [], storageReadable: true });
+  const onWorktreeChanged = vi.fn((_callback: (payload: { sessionId: string }) => void) => vi.fn());
+  Object.defineProperty(window, 'electronAPI', {
+    value: { worktreeRecycle: { list, control: vi.fn() }, remotePrecreatedWorktreeLedger: { list: ledgerList }, onWorktreeChanged },
+    configurable: true,
+  });
+  render(<WorktreeRecycleCard />);
+  const changed = onWorktreeChanged.mock.calls[0][0];
+  await act(async () => {
+    changed({ sessionId: 'session' });
+    changed({ sessionId: '' });
+    expect(list).toHaveBeenCalledTimes(1);
+    initial.resolve([]);
+  });
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(ledgerList).toHaveBeenCalledTimes(1);
+});
+
 it('hides passive background recycle states (retrying / reference-wait), surfaces waiting changed rows, and supports batch retryAll', async () => {
   const list = vi.fn()
     .mockResolvedValueOnce([

@@ -74,7 +74,7 @@ export function WorktreeRecycleCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const loading = useRef(false);
-  const refreshQueued = useRef(false);
+  const refreshQueued = useRef<'local' | 'all' | null>(null);
   const controlBusy = useRef(false);
   const mountedRef = useRef(true);
   const deviceLinkDirectoryBlockedRef = useRef(false);
@@ -239,8 +239,11 @@ export function WorktreeRecycleCard() {
     [cleaningRepo, policy.deleteMergedBranches, refreshGovernance, t],
   );
 
-  const refresh = useCallback(async (): Promise<void> => {
-    if (loading.current) { refreshQueued.current = true; return; }
+  const refresh = useCallback(async (scope: 'local' | 'all' = 'all'): Promise<void> => {
+    if (loading.current) {
+      if (refreshQueued.current !== 'all') refreshQueued.current = scope;
+      return;
+    }
     loading.current = true;
     try {
       const localPromise = window.electronAPI.worktreeRecycle.list()
@@ -252,7 +255,7 @@ export function WorktreeRecycleCard() {
           setFailed(true);
         });
 
-      const remoteLedgerApi = window.electronAPI?.remotePrecreatedWorktreeLedger;
+      const remoteLedgerApi = scope === 'all' ? window.electronAPI?.remotePrecreatedWorktreeLedger : undefined;
       const remotePromise = remoteLedgerApi?.list
         ? remoteLedgerApi.list()
           .then(async (snapshot) => {
@@ -299,7 +302,9 @@ export function WorktreeRecycleCard() {
       await Promise.all([localPromise, remotePromise]);
     } finally {
       loading.current = false;
-      if (refreshQueued.current) { refreshQueued.current = false; void refresh(); }
+      const queued = refreshQueued.current;
+      refreshQueued.current = null;
+      if (queued) void refresh(queued);
     }
   }, []);
 
@@ -338,9 +343,12 @@ export function WorktreeRecycleCard() {
         void refresh();
       }
     });
+    const offWorktree = window.electronAPI?.onWorktreeChanged?.(() => { void refresh('local'); });
     window.addEventListener('focus', onFocus);
     return () => {
       mountedRef.current = false;
+      refreshQueued.current = null;
+      offWorktree?.();
       offStatus?.();
       offOwner();
       window.removeEventListener('focus', onFocus);
