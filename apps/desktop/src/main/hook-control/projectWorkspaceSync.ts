@@ -11,7 +11,7 @@ export interface ProjectCatalogSnapshot {
 export interface ProjectWorkspaceSyncDeps {
   getStore(): SlackHookStore | null;
   loadCatalog(): Promise<ProjectCatalogSnapshot | null>;
-  registerDirectory(directory: string, catalog: ProjectCatalogSnapshot): Promise<void>;
+  registerDirectory(directory: string): Promise<void>;
   onSynced(result: {
     changed: boolean;
     mappingChanged: boolean;
@@ -45,7 +45,7 @@ export function createProjectWorkspaceSync(deps: ProjectWorkspaceSyncDeps): Proj
         if (!ready.isCurrent() || deps.getStore() !== store) return;
         assertCurrent?.();
         try {
-          await deps.registerDirectory(directory, ready);
+          await deps.registerDirectory(directory);
         } catch (err) {
           failed = true;
           deps.log.warn(

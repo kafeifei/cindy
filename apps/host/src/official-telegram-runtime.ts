@@ -170,9 +170,14 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
       const workspaceSync = createProjectWorkspaceSync({
         getStore: activeStore,
         loadCatalog: () => trackProjectSync(readImProjectCatalog(ports.readHiddenProjects)),
-        async registerDirectory(directory, catalog) {
+        async registerDirectory(directory) {
           const lexical = validateLocalProjectDirectory(directory);
-          if (!lexical.ok || catalog.isRemoved(lexical.workingDir)) return;
+          if (!lexical.ok) return;
+          const catalog = await trackProjectSync(readImProjectCatalog(ports.readHiddenProjects));
+          if (!catalog || !catalog.isCurrent() || !activeStore()) {
+            throwIpcError('NOT_FOUND', 'Account changed');
+          }
+          if (catalog.isRemoved(lexical.workingDir)) return;
           const keyOf = (dir: string) => projectKeyComparisonKey(`local:${dir}`, process.platform) ?? dir;
           const key = keyOf(lexical.workingDir);
           if (catalog.projects.some(project => keyOf(project.path) === key)) return;
@@ -180,8 +185,9 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
             const physical = await validateExistingLocalProjectDirectory(lexical.workingDir);
             if (!physical.ok) return;
           } catch (error) {
-            if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
-            throw error;
+            const code = (error as NodeJS.ErrnoException)?.code;
+            if (typeof code !== 'string') throw error;
+            localLog.warn('Skipping directory check during legacy IM project registration', { code });
           }
           const check = () => {
             if (!catalog.isCurrent() || !activeStore()) throwIpcError('NOT_FOUND', 'Account changed');

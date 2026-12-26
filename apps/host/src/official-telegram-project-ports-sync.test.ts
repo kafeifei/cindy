@@ -24,13 +24,17 @@ import { hostRuntimeLayout } from './runtime-layout.mjs';
 type RuntimePorts = Parameters<typeof createHostOfficialTelegramRuntime>[0];
 
 async function createProjectSyncFixture(
-  t: TestContext, ownerId: string, options: { initialAliases?: readonly string[]; alias: string },
+  t: TestContext,
+  ownerId: string,
+  options: { initialAliases?: readonly string[]; alias?: string | null; projectDirName?: string; parentDirName?: string },
 ) {
   const profile = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'official-project-ports-sync-')));
   let closeRuntime: (() => Promise<void>) | undefined;
   let restorePorts: (() => void) | undefined;
   let closeDatabase: (() => void) | undefined;
+  const restorePermissions: Array<() => void> = [];
   t.after(async () => {
+    for (const restore of restorePermissions.reverse()) restore();
     try {
       await closeRuntime?.();
     } finally {
@@ -53,12 +57,15 @@ async function createProjectSyncFixture(
     opened.db.close();
   };
   const ownerRoot = ownerScopedUserDataPath();
-  const projectDir = path.join(profile, 'project-alpha');
+  const projectParent = options.parentDirName ? path.join(profile, options.parentDirName) : profile;
+  const projectDir = path.join(projectParent, options.projectDirName ?? 'project-alpha');
   fs.mkdirSync(projectDir, { recursive: true });
   fs.mkdirSync(ownerRoot, { recursive: true });
   const now = Date.now();
   await client.drizzle.insert(recentWorkdirs).values({ path: projectDir, lastUsedAt: now });
-  await client.drizzle.insert(projectAliases).values({ projectKey: `local:${projectDir}`, alias: options.alias, updatedAt: now });
+  if (options.alias !== null && options.alias !== undefined) {
+    await client.drizzle.insert(projectAliases).values({ projectKey: `local:${projectDir}`, alias: options.alias, updatedAt: now });
+  }
   const workspaces = Object.fromEntries((options.initialAliases ?? []).map(alias => [alias, projectDir]));
   fs.writeFileSync(path.join(ownerRoot, HOST_PREVIEW_OFFICIAL_SETTINGS_FILE), JSON.stringify({
     version: 2, urlOverride: null, workspaces, accounts: {},
@@ -78,7 +85,7 @@ async function createProjectSyncFixture(
   runtime.start();
   const installed = getImProjectPorts();
   assert.ok(installed);
-  return { client, projectDir, runtime, installed, hiddenProjects };
+  return { profile, client, projectParent, projectDir, runtime, installed, hiddenProjects, restorePermissions };
 }
 
 test('the official runtime syncs owner projects into the ports with no official channel enabled', async t => {
@@ -127,26 +134,29 @@ test('removing a project with no official channel enabled clears its shared pref
   assert.equal(getSharedProjectPref('alpha').permissionMode, null);
 });
 
-for (const legacy of ['unregistered', 'missing', 'file', 'hidden']) {
-  test(`a ${legacy} legacy workspace does not block other project updates`, async t => {
-    const { client, projectDir, runtime, installed, hiddenProjects } = await createProjectSyncFixture(t, 'project-legacy-owner', {
+for (const legacy of ['unregistered', 'missing', 'missing-telegram', 'file', 'hidden'] as const) {
+  test(`a ${legacy} legacy workspace preserves plan preferences and does not block other project updates`, async t => {
+    const { profile, client, projectDir, runtime, installed, hiddenProjects } = await createProjectSyncFixture(t, 'project-legacy-owner', {
       initialAliases: ['alpha'], alias: 'beta',
     });
     if (legacy === 'hidden') hiddenProjects.push(`local:${projectDir}`);
     else await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, projectDir));
-    if (legacy === 'missing' || legacy === 'file') fs.rmdirSync(projectDir);
+    if (legacy === 'missing' || legacy === 'missing-telegram' || legacy === 'file') fs.rmdirSync(projectDir);
     if (legacy === 'file') fs.writeFileSync(projectDir, '');
-    const next = path.join(path.dirname(projectDir), 'newproj');
+    const next = path.join(profile, 'newproj');
     fs.mkdirSync(next);
     await client.drizzle.insert(recentWorkdirs).values({ path: next, lastUsedAt: Date.now() });
     setSharedProjectPref('alpha', { permissionMode: 'plan' });
     writeImChatSettings('feishu', 'cli_legacy', 'oc_bound', { projectDir }, 'Bound');
-    if (legacy !== 'unregistered') runtime.officialSettings().store.setProviderEnabled('telegram', true);
+    if (legacy === 'missing-telegram' || legacy === 'file' || legacy === 'hidden') {
+      runtime.officialSettings().store.setProviderEnabled('telegram', true);
+    }
 
+    await syncImProjectWorkspaces();
     await syncImProjectWorkspaces();
     assert.equal(installed.projectWorkspaces().newproj, next);
     assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, true);
-    if (legacy === 'unregistered') {
+    if (legacy === 'unregistered' || legacy === 'missing' || legacy === 'missing-telegram') {
       assert.deepEqual(installed.projectWorkspaces(), { beta: projectDir, newproj: next });
       assert.equal(getSharedProjectPref('beta').permissionMode, 'plan');
       assert.equal(imChatProjectDefaults('feishu', 'cli_legacy', 'g/oc_bound', projectDir)?.permissionMode, 'plan');
@@ -154,8 +164,65 @@ for (const legacy of ['unregistered', 'missing', 'file', 'hidden']) {
       assert.deepEqual(installed.projectWorkspaces(), { newproj: next });
     }
     assert.equal(getSharedProjectPref('alpha').permissionMode, null);
+    if (legacy === 'missing' || legacy === 'missing-telegram') {
+      fs.mkdirSync(projectDir, { recursive: true });
+      await syncImProjectWorkspaces();
+      assert.deepEqual(installed.projectWorkspaces(), { beta: projectDir, newproj: next });
+      assert.equal(getSharedProjectPref('beta').permissionMode, 'plan');
+      assert.equal(imChatProjectDefaults('feishu', 'cli_legacy', 'g/oc_bound', projectDir)?.permissionMode, 'plan');
+    }
     await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, next));
     await syncImProjectWorkspaces();
     assert.equal(installed.projectWorkspaces().newproj, undefined);
+  });
+}
+
+test('a missing legacy workspace without a project alias keeps its plan preference under the basename', async t => {
+  const { profile, client, projectDir, runtime, installed } = await createProjectSyncFixture(t, 'project-missing-no-alias-owner', {
+    initialAliases: ['alpha'], alias: null, projectDirName: 'project-alpha',
+  });
+  await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, projectDir));
+  fs.rmdirSync(projectDir);
+  const next = path.join(profile, 'newproj');
+  fs.mkdirSync(next);
+  await client.drizzle.insert(recentWorkdirs).values({ path: next, lastUsedAt: Date.now() });
+  setSharedProjectPref('alpha', { permissionMode: 'plan' });
+  writeImChatSettings('feishu', 'cli_legacy', 'oc_bound', { projectDir }, 'Bound');
+
+  await syncImProjectWorkspaces();
+  await syncImProjectWorkspaces();
+
+  assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, true);
+  assert.deepEqual(installed.projectWorkspaces(), { 'project-alpha': projectDir, newproj: next });
+  assert.equal(getSharedProjectPref('project-alpha').permissionMode, 'plan');
+  assert.equal(imChatProjectDefaults('feishu', 'cli_legacy', 'g/oc_bound', projectDir)?.permissionMode, 'plan');
+});
+
+for (const telegramEnabled of [false, true] as const) {
+  test(`an unreadable legacy workspace (telegram=${telegramEnabled}) preserves plan preferences and does not block other project updates`, async t => {
+    const { profile, client, projectParent, projectDir, runtime, installed, restorePermissions } = await createProjectSyncFixture(
+      t, `project-eacces-${telegramEnabled}-owner`, { initialAliases: ['alpha'], alias: 'beta', parentDirName: 'locked', projectDirName: 'alpha' },
+    );
+    await client.drizzle.delete(recentWorkdirs).where(eq(recentWorkdirs.path, projectDir));
+    const next = path.join(profile, 'newproj');
+    fs.mkdirSync(next);
+    await client.drizzle.insert(recentWorkdirs).values({ path: next, lastUsedAt: Date.now() });
+    setSharedProjectPref('alpha', { permissionMode: 'plan' });
+    writeImChatSettings('feishu', 'cli_legacy', 'oc_bound', { projectDir }, 'Bound');
+    if (telegramEnabled) runtime.officialSettings().store.setProviderEnabled('telegram', true);
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      restorePermissions.push(() => fs.chmodSync(projectParent, 0o700));
+      fs.chmodSync(projectParent, 0o000);
+      assert.throws(() => fs.statSync(projectDir), { code: 'EACCES' });
+    }
+
+    await syncImProjectWorkspaces();
+    await syncImProjectWorkspaces();
+
+    assert.equal(runtime.officialSettings().store.get().projectCatalogMigrated, true);
+    assert.deepEqual(installed.projectWorkspaces(), { beta: projectDir, newproj: next });
+    assert.equal(getSharedProjectPref('beta').permissionMode, 'plan');
+    assert.equal(getSharedProjectPref('alpha').permissionMode, null);
+    assert.equal(imChatProjectDefaults('feishu', 'cli_legacy', 'g/oc_bound', projectDir)?.permissionMode, 'plan');
   });
 }
