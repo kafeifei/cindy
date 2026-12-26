@@ -97,7 +97,6 @@ describe('mobile Home live activity', () => {
       controller.sync();
       value = 'completed';
       controller.sync();
-      vi.advanceTimersByTime(1_000);
       expect(visible).toEqual(['running', 'completed']);
       value = 'another account';
       controller.sync();
