@@ -540,6 +540,51 @@ describe('turning a companion\'s cloud sync off and on', () => {
     expect((await t.runtime.readOwnRoomHistory('bot_mia'))?.messages).toEqual([]);
   });
 
+  it('bounds remote clear-boundary reads within the room search timeout and fails companions whose boundary cannot be read', async () => {
+    vi.useFakeTimers();
+    const baseMs = Date.parse('2026-08-10T00:00:00Z');
+    const row = (id: string, seq: number, at: number, text: string) => ({
+      id, seq: String(seq), authorId: 'human', createdAt: new Date(at).toISOString(), content: [{ type: 'text', text }],
+    });
+    const t = setup({
+      handler: (route, method, _data, actorId) => {
+        if (route === '/preferences' && method === 'GET') {
+          if (actorId === 'actor-slow') return new Promise(() => {});
+          if (actorId === 'actor-err') return Promise.reject(new Error('REQUEST_TIMEOUT'));
+          return [{ key: 'companion.session-clear.v1', value: { clearedAtMs: baseMs + 10_000 }, revision: 1 }];
+        }
+        if (route.includes('/conversations/room-fast/search?')) {
+          return [row('f-new', 2, baseMs + 11_000, 'needle new'), row('f-old', 1, baseMs + 9_000, 'needle old')];
+        }
+        if (route.includes('/conversations/room-slow/search?')) {
+          return [row('s-old', 1, baseMs + 9_000, 'needle slow')];
+        }
+        if (route.includes('/conversations/room-err/search?')) {
+          return [row('e-old', 1, baseMs + 9_000, 'needle err')];
+        }
+        return [];
+      },
+    });
+    t.actors.push(
+      { id: 'actor-fast', kind: 'bot', externalId: 'bot_fast', name: 'Fast', homeDeviceId: 'laptop' },
+      { id: 'actor-slow', kind: 'bot', externalId: 'bot_slow', name: 'Slow', homeDeviceId: 'laptop' },
+      { id: 'actor-err', kind: 'bot', externalId: 'bot_err', name: 'Err', homeDeviceId: 'laptop' },
+    );
+    t.state.update('bot_fast', 'actor-fast', entry => { entry.roomId = 'room-fast'; });
+    t.state.update('bot_slow', 'actor-slow', entry => { entry.roomId = 'room-slow'; });
+    t.state.update('bot_err', 'actor-err', entry => { entry.roomId = 'room-err'; });
+
+    const pending = t.runtime.searchOtherRooms('needle', { excludeBotId: 'bot_mia', timeoutMs: 250 });
+    await vi.advanceTimersByTimeAsync(250);
+    const result = await pending;
+
+    expect(result.hits.map(hit => hit.messageId)).toEqual(['f-new']);
+    expect(result.failed).toEqual(expect.arrayContaining([
+      { teammateId: 'bot_slow', teammateName: 'Slow', code: 'TIMEOUT' },
+      { teammateId: 'bot_err', teammateName: 'Err', code: 'REQUEST_TIMEOUT' },
+    ]));
+  });
+
   it.each([false, true])('leaves a companion owned by another installation on this device untouched (clear = %s)', async clearCloud => {
     const installRecord = { installationId: 'install-b', deviceId: 'desk' };
     const profileRecord = { name: 'Mia' };

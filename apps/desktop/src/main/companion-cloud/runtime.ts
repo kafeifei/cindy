@@ -600,62 +600,60 @@ export function startCompanionCloud(input: {
     actorId: string,
     forceRefresh: boolean,
     assertWritable?: () => void,
+    options?: { failOnError?: boolean },
   ): Promise<number | null> => {
     const cached = remoteClearCache.get(actorId);
     if (!forceRefresh && cached && Date.now() - cached.at < ROOM_HISTORY_CACHE_MS) {
       return cached.clearedAt;
     }
     const pending = !forceRefresh ? remoteClearInFlight.get(actorId) : undefined;
-    if (pending) {
-      const result = await pending;
-      assertWritable?.();
-      return result;
-    }
-    const generation = roomHistoryGeneration;
-    const api: CompanionApi = assertWritable
-      ? <T>(route: string, method?: string, data?: unknown, targetActorId?: string) =>
-        withCompanionRequestGuard(assertWritable, () => input.api<T>(route, method, data, targetActorId))
-      : input.api;
-    const run = readPreference(api, actorId, COMPANION_SESSION_CLEAR_KEY)
-      .then(row => {
-        const clearedAt = row ? parseCompanionSessionClear(row.value) : null;
-        if (generation === roomHistoryGeneration) {
-          remoteClearCache.set(actorId, { at: Date.now(), clearedAt });
-        }
-        return clearedAt;
-      })
-      .catch(error => {
+    const raw = pending ?? (() => {
+      const generation = roomHistoryGeneration;
+      const api: CompanionApi = assertWritable
+        ? <T>(route: string, method?: string, data?: unknown, targetActorId?: string) =>
+          withCompanionRequestGuard(assertWritable, () => input.api<T>(route, method, data, targetActorId))
+        : input.api;
+      const run = readPreference(api, actorId, COMPANION_SESSION_CLEAR_KEY)
+        .then(row => {
+          const clearedAt = row ? parseCompanionSessionClear(row.value) : null;
+          if (generation === roomHistoryGeneration) {
+            remoteClearCache.set(actorId, { at: Date.now(), clearedAt });
+          }
+          return clearedAt;
+        })
+        .finally(() => {
+          if (remoteClearInFlight.get(actorId) === run) remoteClearInFlight.delete(actorId);
+        });
+      remoteClearInFlight.set(actorId, run);
+      return run;
+    })();
+    const result = options?.failOnError
+      ? await raw
+      : await raw.catch(error => {
         if (errorCode(error) === 'OWNER_CHANGED') throw error;
         return cached?.clearedAt ?? null;
-      })
-      .finally(() => {
-        if (remoteClearInFlight.get(actorId) === run) remoteClearInFlight.delete(actorId);
       });
-    remoteClearInFlight.set(actorId, run);
-    const result = await run;
     assertWritable?.();
     return result;
   };
-  const readActorClearedAt = async (actor: CompanionRuntimeActor): Promise<number | null> => {
+  const readActorClearedAt = async (
+    actor: CompanionRuntimeActor,
+    options?: { failOnError?: boolean },
+  ): Promise<number | null> => {
     const readLocalClearedAt = input.host.materializer?.sessionClearedAt;
     if (actor.homeDeviceId === input.selfDeviceId && readLocalClearedAt) {
       const sessionId = await input.host.canonicalSession(actor.externalId);
       if (sessionId) return readLocalClearedAt(sessionId);
     }
-    return readRemoteClearedAt(actor.id, true);
+    return readRemoteClearedAt(actor.id, true, undefined, options);
   };
-  const filterSearchHitsAfterClear = async <T extends { teammateId: string; createdAt: number }>(hits: T[]): Promise<T[]> => {
-    if (hits.length === 0) return hits;
-    const clearByActor = new Map<string, number | null>();
-    await Promise.all([...new Set(hits.map(hit => hit.teammateId))].map(async (teammateId) => {
-      const actor = actorOf(teammateId);
-      if (actor) clearByActor.set(teammateId, await readActorClearedAt(actor));
-    }));
-    return hits.filter(hit => {
-      const clearedAt = clearByActor.get(hit.teammateId);
-      return clearedAt === undefined || clearedAt === null || hit.createdAt > clearedAt;
-    });
-  };
+  const searchTarget = (actor: CompanionRuntimeActor) => ({
+    id: actor.id,
+    externalId: actor.externalId,
+    name: actor.name,
+    room: () => mirror.ensureRoom(actor.externalId, actor.id, actor.name),
+    clearedAt: () => readActorClearedAt(actor, { failOnError: true }),
+  });
 
   const materializing = new Map<string, Promise<CompanionMaterializeResult>>();
   const autoRetryAt = new Map<string, number>();
@@ -2068,21 +2066,17 @@ export function startCompanionCloud(input: {
         if (localOnly(actor.externalId) || runtime.isShadowed(actor.externalId)) return false;
         return includeAllLocal === true || (includeLocalPruned !== false && state.bot(actor.externalId)?.localPrunedBefore !== undefined);
       });
-      const result = await searchCompanionRooms(input.api, others.map(actor => ({ id: actor.id, externalId: actor.externalId, name: actor.name,
-        room: () => mirror.ensureRoom(actor.externalId, actor.id, actor.name) })), query, filter,
+      return searchCompanionRooms(input.api, others.map(searchTarget), query, filter,
         { reportFailure: reportRoomScanFailure, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
-      return { ...result, hits: await filterSearchHitsAfterClear(result.hits) };
     },
 
     async searchOwnRoom(botId, query, filter, options = {}) {
       if (!live() || localOnly(botId)) return null;
       const actor = actorOf(botId);
       if (!actor) return null;
-      const result = await searchCompanionRooms(input.api, [{ id: actor.id, externalId: actor.externalId, name: actor.name,
-        room: () => mirror.ensureRoom(actor.externalId, actor.id, actor.name) }], query, filter,
+      const result = await searchCompanionRooms(input.api, [searchTarget(actor)], query, filter,
         { reportFailure: reportRoomScanFailure, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) });
-      if (!live() || localOnly(botId)) return null;
-      return { ...result, hits: await filterSearchHitsAfterClear(result.hits) };
+      return live() && !localOnly(botId) ? result : null;
     },
 
     async searchLocalRooms(botIds, query, options = {}) {
@@ -2092,10 +2086,8 @@ export function startCompanionCloud(input: {
         && actor.homeDeviceId === input.selfDeviceId && wanted.has(actor.externalId)
         && !localOnly(actor.externalId) && !runtime.isShadowed(actor.externalId));
       if (targets.length === 0) return { hits: [], failed: [], incomplete: false };
-      const result = await searchCompanionRooms(input.api, targets.map(actor => ({ id: actor.id, externalId: actor.externalId, name: actor.name,
-        room: () => mirror.ensureRoom(actor.externalId, actor.id, actor.name) })), query, options.filter,
+      return searchCompanionRooms(input.api, targets.map(searchTarget), query, options.filter,
         { reportFailure: reportRoomScanFailure, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) });
-      return { ...result, hits: await filterSearchHitsAfterClear(result.hits) };
     },
 
     async readOwnRoomHistory(botId, before) {

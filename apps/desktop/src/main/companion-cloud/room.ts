@@ -156,8 +156,19 @@ interface RoomScanOptions {
   reportFailure?: RoomScanFailureReporter;
 }
 
-export async function searchCompanionRooms(api: CompanionApi, companions: Array<{ id: string; externalId: string; name: string; room: () => Promise<string> }>,
-  query: string, filter: CompanionRoomSearchFilter = {}, options: RoomScanOptions = {}): Promise<CompanionRoomSearchResult> {
+export async function searchCompanionRooms(
+  api: CompanionApi,
+  companions: Array<{
+    id: string;
+    externalId: string;
+    name: string;
+    room: () => Promise<string>;
+    clearedAt?: () => Promise<number | null>;
+  }>,
+  query: string,
+  filter: CompanionRoomSearchFilter = {},
+  options: RoomScanOptions = {},
+): Promise<CompanionRoomSearchResult> {
   const result: CompanionRoomSearchResult = { hits: [], failed: [], incomplete: false };
   const keeps = (view: CompanionTranscriptMessage) => !!view.text && (!filter.roles || filter.roles.includes(view.role))
     && (filter.fromMs == null || view.createdAt >= filter.fromMs) && (filter.toMs == null || view.createdAt < filter.toMs);
@@ -166,23 +177,39 @@ export async function searchCompanionRooms(api: CompanionApi, companions: Array<
     let done = false;
     const search = async () => {
       const roomId = await companion.room();
+      if (done) return;
       let before: string | undefined;
+      const hits: CompanionRoomSearchHit[] = [];
+      let hitLimit = false;
+      let clearedAtPromise: Promise<number | null> | undefined;
       for (let pages = 0; !done; pages += 1) {
-        if (pages === ROOM_SEARCH_PAGES) { result.incomplete = true; return; }
+        if (pages === ROOM_SEARCH_PAGES) { hitLimit = true; break; }
         const params = new URLSearchParams({ q: query.slice(0, ROOM_SEARCH_QUERY_MAX), limit: String(ROOM_SEARCH_PAGE) });
         if (before) params.set('before', before);
         const page = await api<CompanionRoomMessage[]>(`/conversations/${roomId}/search?${params}`);
+        if (done) return;
         const rows = Array.isArray(page) ? page : [];
         for (const message of rows) {
           const view = roomMessageView(message, companion.id);
           if (!view || !keeps(view)) continue;
-          result.hits.push({
+          hits.push({
             teammateId: companion.externalId, teammateName: companion.name, messageId: view.id, role: view.role, text: view.text, createdAt: view.createdAt,
             ...(view.attachments ? { attachments: view.attachments } : {}),
           });
+          if (!clearedAtPromise && companion.clearedAt) {
+            clearedAtPromise = companion.clearedAt();
+            void clearedAtPromise.catch(() => {});
+          }
         }
-        if (rows.length < ROOM_SEARCH_PAGE) return;
+        if (rows.length < ROOM_SEARCH_PAGE) break;
         before = rows.at(-1)!.seq;
+      }
+      if (done) return;
+      const clearedAt = clearedAtPromise ? await clearedAtPromise : null;
+      if (done) return;
+      if (hitLimit) result.incomplete = true;
+      for (const hit of hits) {
+        if (clearedAt === null || hit.createdAt > clearedAt) result.hits.push(hit);
       }
     };
     try {

@@ -126,6 +126,40 @@ describe('searching companion rooms', () => {
       attachments: [{ mediaId: 'm1', name: 'map.png' }],
     });
   });
+
+  it('checks clearedAt inside the per-room timeout budget, skips it for rooms with no hits, and drops hits from rooms that time out', async () => {
+    vi.useFakeTimers();
+    try {
+      const { api } = fakeApi((route) => {
+        if (route.includes('room-a')) return [roomRow('old', 1_000), roomRow('new', 3_000)];
+        if (route.includes('room-b')) return [roomRow('leaked', 1_000)];
+        return [];
+      });
+      const clearedA = vi.fn(async () => 2_000);
+      const clearedB = vi.fn(() => new Promise<number | null>(() => {}));
+      const clearedC = vi.fn(async () => null);
+      const pending = searchCompanionRooms(
+        api,
+        [
+          { ...companion('a'), clearedAt: clearedA },
+          { ...companion('b'), clearedAt: clearedB },
+          { ...companion('c'), clearedAt: clearedC },
+        ],
+        'q',
+        {},
+        { timeoutMs: 50 },
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      const result = await pending;
+      expect(result.hits.map(hit => hit.messageId)).toEqual(['new']);
+      expect(result.failed).toEqual([{ teammateId: 'bot_b', teammateName: 'b', code: 'TIMEOUT' }]);
+      expect(clearedA).toHaveBeenCalledTimes(1);
+      expect(clearedB).toHaveBeenCalledTimes(1);
+      expect(clearedC).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('reading companion room history for history tools', () => {
