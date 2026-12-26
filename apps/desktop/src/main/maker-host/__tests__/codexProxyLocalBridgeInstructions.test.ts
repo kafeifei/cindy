@@ -5,6 +5,7 @@ import { setCustomProviderKeyReader } from '../provider-route.js';
 import { setSessionProvider, clearSessionProvider } from '../session-provider-store.js';
 
 const mockState = vi.hoisted(() => ({
+  createResponsesAnthropicHandler: vi.fn(() => ({ handle: vi.fn(async () => undefined) })),
   createResponsesChatHandler: vi.fn(() => ({ handle: vi.fn(async () => undefined) })),
   handlePiProviderRequest: vi.fn(async (_fetchImpl: unknown, _body: unknown) => undefined),
 }));
@@ -12,6 +13,11 @@ const mockState = vi.hoisted(() => ({
 vi.mock('../pi-provider-transport.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../pi-provider-transport.js')>()),
   handlePiProviderRequest: mockState.handlePiProviderRequest,
+}));
+
+vi.mock('@cindy/responses-anthropic-bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@cindy/responses-anthropic-bridge')>()),
+  createResponsesAnthropicHandler: mockState.createResponsesAnthropicHandler,
 }));
 
 vi.mock('@cindy/responses-chat-bridge', async (importOriginal) => ({
@@ -50,6 +56,66 @@ const ports = (): CodexProxyHostPorts => ({
 } as unknown as CodexProxyHostPorts);
 
 describe('codex proxy local bridge instructions deduplication', () => {
+  it.each([
+    ['openai-chat', 'Part APart B', 'refusal', true],
+    ['anthropic-messages', 'Part A\n\nPart B', 'refusal', true],
+    ['anthropic-messages', 'Part A\n\n\n\nPart B', '', true],
+    ['anthropic-messages', 'Part A\n\n   \n\nPart B', '   ', true],
+    ['anthropic-messages', 'Part A\n\nPart B', '   ', false],
+    ['anthropic-messages', 'Part A\n\nMID\n\nPart B', 'refusal', false],
+  ] as const)('matches %s serialized developer content %#', async (wireProtocol, prompt, middle, append) => {
+    const host = createCodexProxyHost(ports());
+    const providerId = 'custom-bridge-serialization';
+    const sessionId = 'session-serialization';
+    const threadId = 'thread-serialization';
+    const handler = wireProtocol === 'openai-chat'
+      ? mockState.createResponsesChatHandler : mockState.createResponsesAnthropicHandler;
+    const handle = vi.fn(async () => undefined);
+    handler.mockReturnValueOnce({ handle });
+    setCustomProviders([buildUserProvider({
+      id: providerId,
+      name: 'Custom bridge',
+      runtimes: { codex: {
+        baseUrl: 'https://api.example.com/v1',
+        wireProtocol,
+        models: [{ id: 'catalog-model', name: 'catalog-model' }],
+      } },
+    })]);
+    setCustomProviderKeyReader(() => 'bridge-key');
+    host.registerComposed(sessionId, threadId, prompt);
+    setSessionProvider(sessionId, providerId);
+    host.setCodexProxyAuthInjection('env-key');
+    try {
+      const body = {
+        model: 'uncatalogued-model',
+        instructions: 'BASE',
+        input: [{
+          type: 'message',
+          role: 'developer',
+          content: [
+            { type: 'input_text', text: 'Part A' },
+            middle === 'refusal' ? { type: 'refusal', refusal: 'MID' } : { type: 'text', text: middle },
+            { type: 'input_text', text: 'Part B' },
+          ],
+        }],
+      };
+      const ctx = { reqId: 1, method: 'POST', url: '/responses', headers: { 'thread-id': threadId } };
+      const decision = await host.createModelRoutingTransform()(body, ctx);
+      await decision!.localHandler!({
+        rawBody: Buffer.from(JSON.stringify(body)), parsedBody: body, ctx, res: {} as never,
+      });
+      expect(handle).toHaveBeenCalledWith(expect.objectContaining({
+        parsedBody: expect.objectContaining({ instructions: append ? `BASE\n\n${prompt}` : 'BASE' }),
+      }));
+    } finally {
+      handler.mockReset();
+      host.unregister(sessionId);
+      clearSessionProvider(sessionId);
+      setCustomProviderKeyReader(() => null);
+      setCustomProviders([]);
+    }
+  });
+
   it.each(['openai-chat', 'anthropic-messages'] as const)(
     'does not duplicate product instructions on the %s local bridge when body.input already contains a developer message',
     async (wireProtocol) => {
