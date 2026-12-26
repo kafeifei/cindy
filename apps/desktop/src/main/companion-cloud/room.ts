@@ -207,7 +207,6 @@ export async function searchCompanionRooms(
       }
     };
     try {
-      // A failed page can still leave usable hits if the boundary arrives before the deadline.
       await Promise.race([search().finally(() => clearedAtPromise), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new RoomScanFailure('TIMEOUT')), options.timeoutMs ?? ROOM_SEARCH_TIMEOUT_MS);
       })]);
