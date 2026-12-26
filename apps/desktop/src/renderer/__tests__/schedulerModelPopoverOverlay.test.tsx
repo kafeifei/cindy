@@ -59,13 +59,13 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
   ModelSelectorContent: ({
     overlayContentClassName,
     purpose,
-    allowHostScheduledDevice,
+    allowHostOwnDevice,
     reselectEmitsChange,
     onProviderChange,
   }: {
     overlayContentClassName?: string;
     purpose?: string;
-    allowHostScheduledDevice?: boolean;
+    allowHostOwnDevice?: boolean;
     reselectEmitsChange?: boolean;
     onProviderChange?: (providerId: string | null) => void;
   }) => (
@@ -73,7 +73,7 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
       data-testid="model-selector-content"
       data-overlay-class={overlayContentClassName}
       data-purpose={purpose}
-      data-allow-host-scheduled-device={String(allowHostScheduledDevice === true)}
+      data-allow-host-own-device={String(allowHostOwnDevice === true)}
       data-reselect-emits-change={String(reselectEmitsChange === true)}
       data-provider-change={String(onProviderChange !== undefined)}
       onClick={() => onProviderChange?.('openai')}
@@ -160,7 +160,7 @@ describe('scheduler model popover overlay behavior', () => {
       'z-modal-popover-nested',
     );
     expect(screen.getByTestId('model-selector-content').getAttribute('data-purpose')).toBe('task-config');
-    expect(screen.getByTestId('model-selector-content').getAttribute('data-allow-host-scheduled-device')).toBe('true');
+    expect(screen.getByTestId('model-selector-content').getAttribute('data-allow-host-own-device')).toBe('true');
     expect(screen.getByTestId('model-selector-content').getAttribute('data-reselect-emits-change')).toBe(
       'true',
     );

@@ -748,7 +748,7 @@ export type ModelSelectorProps = ModelSelectorBaseProps & ModelSelectorSource;
 
 export interface ModelSelectorBaseProps {
   purpose: ModelSelectorPurpose;
-  allowHostScheduledDevice?: boolean;
+  allowHostOwnDevice?: boolean;
   openRequest?: number;
   switchWaitingForCompaction?: boolean;
   toggleRequest?: number;
@@ -867,7 +867,7 @@ export type ModelSelectorContentProps = ModelSelectorContentBaseProps & ModelSel
 
 export interface ModelSelectorContentBaseProps {
   purpose: ModelSelectorPurpose;
-  allowHostScheduledDevice?: boolean;
+  allowHostOwnDevice?: boolean;
   pluginModels?: PluginModelsPickerProps;
   pluginEngines?: PluginEnginesPickerProps;
   modelGroups?: ModelGroupsPickerProps;
@@ -1093,7 +1093,7 @@ function ModelSelectorContentView({
   recordRecentUsage = false,
   quickConfig,
   purpose,
-  allowHostScheduledDevice = false,
+  allowHostOwnDevice = false,
   selectedFavoriteUid = null,
   onSessionFavoriteAnchorChange,
   onUnifiedSelect: onUnifiedSelectProp,
@@ -1879,7 +1879,7 @@ function ModelSelectorContentView({
     (targetDeviceId: string | null, providerId: string): string | undefined => {
       if (homeDeviceId) return undefined;
       if (targetDeviceId) {
-        if (allowHostScheduledDevice && hostRemoteTargetKindOfAgentDevice(targetDeviceId) === 'device') return undefined;
+        if (allowHostOwnDevice && hostRemoteTargetKindOfAgentDevice(targetDeviceId) === 'device') return undefined;
         return targetDeviceId === selfDeviceId || targetDeviceId === currentAgentDeviceId
           ? undefined
           : agentDeviceUnavailable(targetDeviceId) ?? undefined;
@@ -1888,7 +1888,7 @@ function ModelSelectorContentView({
         ? providerGroupsUnavailable
         : undefined;
     },
-    [selfDeviceId, homeDeviceId, currentAgentDeviceId, allowHostScheduledDevice, agentDeviceUnavailable, providerGroupsUnavailable, localGroupsApply, localProviderGroups],
+    [selfDeviceId, homeDeviceId, currentAgentDeviceId, allowHostOwnDevice, agentDeviceUnavailable, providerGroupsUnavailable, localGroupsApply, localProviderGroups],
   );
   const providerGroupUsage = useCallback<ProviderGroupUsageOf>(
     (directoryDeviceId, providerId) => {
@@ -4329,7 +4329,7 @@ export function ModelSelector({
   recordRecentUsage = false,
   quickConfig,
   purpose,
-  allowHostScheduledDevice = false,
+  allowHostOwnDevice = false,
   selectedFavoriteUid = null,
   onSessionFavoriteAnchorChange,
   onUnifiedSelect,
@@ -6383,7 +6383,7 @@ export function ModelSelector({
       )}
     <ModelSelectorContentView
       purpose={purpose}
-      allowHostScheduledDevice={allowHostScheduledDevice}
+      allowHostOwnDevice={allowHostOwnDevice}
       pickerOpen={open || keepOpenForAgentSwitch}
       modelId={modelId}
       effort={effort}

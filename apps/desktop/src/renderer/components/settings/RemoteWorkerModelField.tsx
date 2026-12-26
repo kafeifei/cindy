@@ -87,6 +87,7 @@ export function RemoteWorkerModelField({ value: saved, onChange }: {
   return (
     <ModelSelector
       purpose="task-config"
+      allowHostOwnDevice
       data-setting-id={collaborationSettings.remoteWorkerModel.id}
       ariaContext={t(collaborationSettings.remoteWorkerModel.titleKey)}
       triggerVariant="field"

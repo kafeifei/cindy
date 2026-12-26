@@ -6944,7 +6944,7 @@ describe('another computer in background service mode', () => {
     extra: {
       homeDeviceId?: string;
       currentAgentDeviceId?: string;
-      allowHostScheduledDevice?: boolean;
+      allowHostOwnDevice?: boolean;
       deviceId?: string;
       deviceName?: string;
     } = {},
@@ -6979,7 +6979,7 @@ describe('another computer in background service mode', () => {
     const onUnifiedSelect = vi.fn();
     render(<ModelSelectorContent
       purpose={purpose}
-      {...(extra.allowHostScheduledDevice ? { allowHostScheduledDevice: true } : {})}
+      {...(extra.allowHostOwnDevice ? { allowHostOwnDevice: true } : {})}
       remoteAgent={{
         devices: [{ deviceId, name: deviceName }],
         selectedDeviceId: deviceId,
@@ -7022,7 +7022,7 @@ describe('another computer in background service mode', () => {
   });
 
   it('keeps your own computer selectable for scheduled tasks, which the Host runs there', async () => {
-    renderRemoteDevice([], 'task-config', { allowHostScheduledDevice: true });
+    renderRemoteDevice([], 'task-config', { allowHostOwnDevice: true });
     await within(screen.getByRole('listbox')).findByText('GPT-5.7');
     const row = rowFor('GPT-5.7');
     expect(document.querySelector('[data-rail-item="remote:desk-2:openai"]')?.hasAttribute('data-blocked')).toBe(false);
@@ -7030,7 +7030,7 @@ describe('another computer in background service mode', () => {
     expect(row.getAttribute('aria-disabled')).toBeNull();
   });
 
-  it('blocks another computer in non-scheduled task configuration pickers too', async () => {
+  it('blocks another computer in task configuration pickers without an explicit opt-in', async () => {
     const onUnifiedSelect = renderRemoteDevice([], 'task-config');
     await within(screen.getByRole('listbox')).findByText('GPT-5.7');
     const row = rowFor('GPT-5.7');
@@ -7046,7 +7046,7 @@ describe('another computer in background service mode', () => {
 
   it('blocks shared targets for scheduled tasks even though own computers stay selectable', async () => {
     const onUnifiedSelect = renderRemoteDevice([], 'task-config', {
-      allowHostScheduledDevice: true,
+      allowHostOwnDevice: true,
       deviceId: 'share:one',
       deviceName: 'Shared models',
     });

@@ -1267,7 +1267,7 @@ export function ModelEffortChip({
       >
         <ModelRouteSelectorContent
           purpose="task-config"
-          allowHostScheduledDevice
+          allowHostOwnDevice
           deviceId={hostDeviceId || undefined}
           hostOnly={hostOnly || (!!hostDeviceId && !routeDevices.catalogHostDeviceId)}
           agentDeviceId={agentDeviceId || null}
