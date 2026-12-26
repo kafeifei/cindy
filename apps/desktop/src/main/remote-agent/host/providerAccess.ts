@@ -1,8 +1,10 @@
 import {
   actualSourceIdForModel,
+  chatEligibleSourcesForModel,
   findCatalogModel,
   effectiveSourceIdForModel,
-  providerOffersModel,
+  getModel,
+  isModelSelectableForNewRoute,
   type AgentKind,
   type ProviderView,
 } from '@cindy/model-providers';
@@ -131,12 +133,25 @@ export function resolveSharedProviderId(
   if (providerId && !context.runtimeAxes) {
     return isAllowed(providerId) && views.some((view) => view.id === providerId) ? providerId : null;
   }
-  const candidates = views.filter(view =>
-    (providerId ? view.id === providerId : providerOffersModel(view, model, kind)) && isAllowed(view.id));
+  const checked = new Map<string, boolean>();
+  const allow = (id: string) => {
+    const cached = checked.get(id);
+    if (cached !== undefined) return cached;
+    const result = isAllowed(id);
+    checked.set(id, result);
+    return result;
+  };
+  const eligible = providerId
+    ? views.filter((view) => view.id === providerId)
+    : chatEligibleSourcesForModel([...views], model, kind).filter((provider) => {
+      const entry = getModel(provider, model, kind);
+      return entry !== undefined && isModelSelectableForNewRoute(entry, { userProvider: provider.source === 'user' });
+    });
+  const allowedEligible = eligible.filter((view) => allow(view.id));
+  const selected = effectiveSourceIdForModel(allowedEligible, providerId, model, kind);
   if (context.runtimeAxes) {
-    const selected = effectiveSourceIdForModel(candidates, providerId, model, kind);
     if (selected) {
-      const offered = findCatalogModel(candidates.find(view => view.id === selected), model, kind, { exact: true });
+      const offered = findCatalogModel(allowedEligible.find((view) => view.id === selected), model, kind, { exact: true });
       if (!offered) return null;
       if (context.actualModel !== undefined && context.actualModel !== offered.id &&
           context.actualModel !== offered.selectedInterface?.wireModelId) return null;
@@ -147,8 +162,9 @@ export function resolveSharedProviderId(
     }
     return selected;
   }
-  return effectiveSourceIdForModel(candidates, null, model, kind)
-    ?? actualSourceIdForModel(candidates, null, model, kind);
+  if (selected) return selected;
+  const fallback = chatEligibleSourcesForModel([...views], model, kind, { includeDisabled: true });
+  return actualSourceIdForModel(fallback.filter((view) => allow(view.id)), null, model, kind);
 }
 
 export function resolveGuestProviderId(

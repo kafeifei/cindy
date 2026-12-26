@@ -38,6 +38,36 @@ describe('resolveSharedProviderId', () => {
     expect(resolveSharedProviderId(views, allowed, 'claude-code', 'sonnet', null, context)).toBe('spark');
     expect(() => resolveSharedProviderId(views, allowed, 'claude-code', 'opus', 'xd', context)).toThrow(OWNER_TOKEN_LIMIT_UNREADABLE);
     expect(() => resolveSharedProviderId([views[0]!], allowed, 'claude-code', 'opus', null, context)).toThrow(OWNER_TOKEN_LIMIT_UNREADABLE);
+    expect(() => resolveSharedProviderId(views, allowed, 'claude-code', 'opus', null, context)).toThrow(OWNER_TOKEN_LIMIT_UNREADABLE);
+  });
+
+  it.each([
+    ['disconnected', { connected: false }],
+    ['suspended', { suspended: true }],
+    ['model disabled', { models: { 'claude-code': [{ id: 'opus', name: 'opus', disabled: true, efforts: [], defaultEffort: null }] } }],
+    ['routing disabled', { routing: { 'claude-code': { disabled: true } } }],
+  ])('ignores unreadable limits on ineligible %s providers during auto-selection', (_label, patch) => {
+    const ineligible = { ...view('xd', ['opus']), ...patch } as unknown as ProviderView;
+    const candidateViews = [ineligible, view('spark', ['opus', 'sonnet'])];
+    const allowed = (id: string) => {
+      if (id === 'xd') throw createIpcError('PRECONDITION_FAILED', OWNER_TOKEN_LIMIT_UNREADABLE);
+      return true;
+    };
+    expect(resolveSharedProviderId(candidateViews, allowed, 'claude-code', 'opus', null)).toBe('spark');
+    expect(resolveSharedProviderId(candidateViews, allowed, 'claude-code', 'opus', null, { runtimeAxes: { effort: null, fastMode: false } })).toBe('spark');
+  });
+
+  it('still rejects unreadable fallback provider when no eligible provider can serve the model', () => {
+    const disabledOpus = {
+      ...view('xd', ['opus']),
+      models: { 'claude-code': [{ id: 'opus', name: 'opus', disabled: true, efforts: [], defaultEffort: null }] },
+    } as unknown as ProviderView;
+    const allowed = (id: string) => {
+      if (id === 'xd') throw createIpcError('PRECONDITION_FAILED', OWNER_TOKEN_LIMIT_UNREADABLE);
+      return true;
+    };
+    expect(() => resolveSharedProviderId([disabledOpus], allowed, 'claude-code', 'opus', null)).toThrow(OWNER_TOKEN_LIMIT_UNREADABLE);
+    expect(resolveSharedProviderId([disabledOpus], allowed, 'claude-code', 'opus', null, { runtimeAxes: { effort: null, fastMode: false } })).toBeNull();
   });
 
   it('only accepts an explicit source this computer opened for remote use', () => {
