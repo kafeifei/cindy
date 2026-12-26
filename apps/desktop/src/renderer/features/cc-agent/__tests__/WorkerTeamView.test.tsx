@@ -1483,6 +1483,31 @@ describe('team planner device layout', () => {
     expect(screen.queryByRole('dialog', { name: 'orca.teamView.addToComputer' })).toBeNull();
   });
 
+  it('waits for remote execution options before adding a role from an open popover', () => {
+    const remote = { deviceId: 'mini', name: 'Mini', platform: 'darwin', supported: true, online: true } as const;
+    const planner = (ready: boolean) => <Planner onSubmit={vi.fn()} limits={limitsWithRoom}
+      devicesReady={ready} devices={ready ? [remote] : []} />;
+    const view = render(planner(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Open planner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mini orca.createWorker.deviceOnline' }));
+    const picker = screen.getByRole('dialog', { name: 'orca.teamView.addToComputer' });
+    const role = within(picker).getByRole('radio', { name: 'orca.createWorker.templates.developer.name' });
+    fireEvent.click(within(picker).getByRole('button', { name: 'orca.createWorker.addRole' }));
+    const input = within(picker).getByRole<HTMLInputElement>('textbox');
+    fireEvent.change(input, { target: { value: 'Reviewer' } });
+
+    view.rerender(planner(false));
+    expect(role.matches(':disabled')).toBe(true);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByRole('dialog', { name: 'orca.teamView.addToComputer' })).toBe(picker);
+
+    view.rerender(planner(true));
+    expect(input.value).toBe('Reviewer');
+    expect(role.matches(':disabled')).toBe(false);
+    fireEvent.click(role);
+    expect(within(screen.getByRole('region', { name: 'Mini' })).getByRole('button', { pressed: true })).toBeTruthy();
+  });
+
   it('keeps the selected existing remote member device name during refresh', () => {
     setDataOwnerGeneration(ownerId);
     const owner = getDataOwnerGeneration();
