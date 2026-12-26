@@ -606,6 +606,42 @@ describe('live group task card (revision 2)', () => {
   });
 
   it.each([
+    [String.raw`\***Important**`, String.raw`\*Important`],
+    [String.raw`\***Created https://a.test/42**`, String.raw`\*Created https://a.test/42`],
+    [String.raw`\**read*`, String.raw`\*read`],
+    [String.raw`\__read_`, String.raw`\_read`],
+    [String.raw`\___Update__`, String.raw`\_Update`],
+    [String.raw`\~~~old~~`, String.raw`\~old`],
+    [String.raw`\****now***`, String.raw`\*now`],
+    [String.raw`[\***Important**](guide)`, String.raw`\*Important`],
+    [String.raw`[\___Update__](guide) https://a.test/x__`, String.raw`\_Update https://a.test/x__`],
+    [String.raw`\***[docs](ref)** and \~~~draft~~`, String.raw`\*docs and \~draft`],
+    [String.raw`\___See https://a.test/a__b__!`, String.raw`\_See https://a.test/a__b!`],
+    [String.raw`\~~~See https://a.test/~user~~`, String.raw`\~See https://a.test/~user`],
+    [String.raw`\***Created https://a.test/42**[docs](r)`, String.raw`\*Created https://a.test/42docs`],
+    [String.raw`**tail\***`, String.raw`tail\*`],
+    [String.raw`\***one\*** and \**two*`, String.raw`\*one\* and \*two`],
+    [String.raw`\\***Read https://a.test/42***`, String.raw`\Read https://a.test/42`],
+    [String.raw`\\\***Read https://a.test/42**`, String.raw`\\*Read https://a.test/42`],
+    [String.raw`\***one\***.`, String.raw`\*one\*.`],
+    [String.raw`\***中文\***后续`, String.raw`\*中文\*后续`],
+    [String.raw`\*_next_`, String.raw`\*next`],
+    [String.raw`\***outer *inner***`, String.raw`\*outer inner`],
+    [String.raw`\**see **link https://a.test/p***`, String.raw`\*see link https://a.test/p`],
+    [String.raw`*\***see https://a.test/p***`, String.raw`\*see https://a.test/p`],
+    [String.raw`\***see https://a.test/p\***`, String.raw`\*see https://a.test/p\*`],
+    [String.raw`\***see https://a.test/p\\**`, String.raw`\*see https://a.test/p\\`],
+    [String.raw`\***.ts and \***.js at https://a.test/***`, String.raw`\***.ts and \***.js at https://a.test/***`],
+    [String.raw`***Files \***.ts at https://a.test/***`, String.raw`Files \***.ts at https://a.test/`],
+    [String.raw`\***see https://a.test/x* and https://b.test/y**`, String.raw`\*see https://a.test/x* and https://b.test/y`],
+    [String.raw`\**see https://a.test/x** and https://b.test/y*`, String.raw`\*see https://a.test/x** and https://b.test/y`],
+    [String.raw`\***unfinished`, String.raw`\***unfinished`],
+    [String.raw`\*** old**`, String.raw`\*** old**`],
+  ])('escapes only the first character before an emphasis run (case %#)', (reply, expected) => {
+    expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
+  });
+
+  it.each([
     String.raw`Matches \*.log at https://a.test/*`,
     String.raw`Matches \*.log and \*.txt at https://a.test/a__b*`,
     String.raw`Find \**/logs at https://a.test/**`,

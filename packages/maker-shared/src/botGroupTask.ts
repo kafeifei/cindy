@@ -432,11 +432,12 @@ function plainReplyLine(input: string): string {
   const scanWithMaskedUrlDollars = input.includes('$')
     ? input.replace(/\{\s*https?:\/\/[^\s{}]*\s*\}/gi, url => url.replace(/\$/g, 'x'))
     : input;
+  const escapedMarkers = new Map<string, string>();
   let hasUrlLabel = false;
   let cursor = 0;
   let afterUrl = -1;
   const tokens =
-    /https?:\/\/(?:(?!\]\(|https?:\/\/)[^\s<>"'，。！？；：、）】》」』”’—–…])+|\\(?:[\\!`(\[\]$]|\*+|_+|~+)|<|\$+|!?\[|\]|`+/gi;
+    /https?:\/\/(?:(?!\]\(|https?:\/\/)[^\s<>"'，。！？；：、）】》」』”’—–…])+|\\[\\!`(\[\]$*_~]|<|\$+|!?\[|\]|`+/gi;
   const { ends, indexedDollars } = replyDelimiterEnds(scanWithMaskedUrlDollars, tokens);
   while (cursor < input.length) {
     tokens.lastIndex = cursor;
@@ -492,7 +493,9 @@ function plainReplyLine(input: string): string {
       continue;
     }
     if (token.startsWith('\\') && /[*_~]/.test(token.charAt(1))) {
-      parts.push(keep(token));
+      const literal = escapedMarkers.get(token[1]) ?? keep(token);
+      if (/[*_~]/.test(input.charAt(cursor))) escapedMarkers.set(token[1], literal);
+      parts.push(literal);
       continue;
     }
     if (token.startsWith('`')) {
@@ -511,7 +514,7 @@ function plainReplyLine(input: string): string {
       if (label !== undefined && close !== undefined) {
         const labelText = parts.splice(label + 1).join('');
         hasUrlLabel ||= /https?:\/\//i.test(labelText);
-        const plainLabel = protectReplyUrls(labelText, keep, true);
+        const plainLabel = protectReplyUrls(labelText, keep, true, escapedMarkers);
         parts[label] = keep(restore(plainLabel));
         cursor = close + 1;
         if (touchesUrl) afterUrl = cursor;
@@ -521,7 +524,7 @@ function plainReplyLine(input: string): string {
     parts.push(token);
   }
   parts.push(input.slice(cursor));
-  const plain = protectReplyUrls(parts.join(''), keep, hasUrlLabel)
+  const plain = protectReplyUrls(parts.join(''), keep, hasUrlLabel, escapedMarkers)
     .replace(/(\*\*|__)/g, '')
     .replace(/(^|[\s(（【《「『“‘—–…])[*_]([^*_\s][^*_]*)[*_](?=$|[\s.,;:!?)，。！？；：、）】》」』”’—–…\u3040-\u30ff\u3400-\u9fff])/g, '$1$2');
   return restore(plain);
@@ -532,8 +535,14 @@ function canFlankStrikethrough(inside: string, outside: string): boolean {
   return /\S/.test(inside) && (text.test(inside) || !text.test(outside));
 }
 
-function protectReplyUrls(line: string, keep: (text: string) => string, scanTrailingText: boolean): string {
+function protectReplyUrls(
+  line: string,
+  keep: (text: string) => string,
+  scanTrailingText: boolean,
+  escapedMarkers: ReadonlyMap<string, string>,
+): string {
   const output: string[] = [];
+  const escapedWidths = new Map<number, number>();
   const open = new Map<string, number[]>();
   const cjk = /^[\u3040-\u30ff\u3400-\u9fff]+$/;
   const preserveUnpaired = (marker: string, start: number) => {
@@ -558,12 +567,31 @@ function protectReplyUrls(line: string, keep: (text: string) => string, scanTrai
     return true;
   };
   let openedUntil = -1;
-  const recordOpen = (marker: string, offset: number) => {
+  const recordOpen = (marker: string, offset: number, escapedWidth = 0) => {
     const positions = open.get(marker) ?? [];
     positions.push(output.length);
     open.set(marker, positions);
-    output.push(marker);
+    if (escapedWidth) escapedWidths.set(output.length, escapedWidth);
+    output.push(escapedWidth ? keep(marker) : marker);
     openedUntil = offset + marker.length;
+  };
+  const canCloseUrlRun = (char: string, width: number): boolean => {
+    const pair = char + char;
+    const singles = open.get(char);
+    const doubles = open.get(pair);
+    while (escapedWidths.size) {
+      const single = singles?.at(-1) ?? -1;
+      const double = doubles?.at(-1) ?? -1;
+      const escapedWidth = escapedWidths.get(Math.max(single, double));
+      if (!escapedWidth || escapedWidth === width) break;
+      const pending = (singles?.length ?? 0) + 2 * (doubles?.length ?? 0);
+      if (pending <= escapedWidth) return false;
+      const marker = single > double ? char : pair;
+      const positions = open.get(marker)!;
+      escapedWidths.delete(positions.pop()!);
+      if (!positions.length) open.delete(marker);
+    }
+    return true;
   };
   let textStart = 0;
   const appendText = (index: number) => {
@@ -590,11 +618,16 @@ function protectReplyUrls(line: string, keep: (text: string) => string, scanTrai
       const canOpen = boundary ? /\S/.test(after) : run[0] === '*' && followedByText;
       const insideWord = underscore && !boundary && /[\p{L}\p{N}\p{M}]/u.test(after);
       const afterPunctuation = /[\p{P}\p{S}]$/u.test(prefix || before);
-      const canClose = /\S/.test(before) && !insideWord && (!afterPunctuation || !followedByText);
+      const escaped = escapedMarkers.get(run[0]);
+      const afterEscape = escaped && prefix.endsWith(escaped) && at - escaped.length !== openedUntil;
+      const wordBeforeEscape = afterEscape && /[\p{L}\p{N}]\p{M}*$/u.test(prefix.slice(0, -escaped.length));
+      const glob = afterEscape && !wordBeforeEscape && /^[./]\S/.test(line.slice(textStart));
+      const canClose = /\S/.test(before) && !insideWord && !glob
+        && (!afterPunctuation || !followedByText || (!underscore && wordBeforeEscape));
       for (let i = 0; i < run.length; i += 2) {
         const marker = run.slice(i, i + 2);
         if (canClose && at + i !== openedUntil && close(marker)) continue;
-        if (canOpen) recordOpen(marker, at + i);
+        if (canOpen) recordOpen(marker, at + i, afterEscape ? run.length : 0);
         else output.push(keep(marker));
       }
     }
@@ -621,23 +654,28 @@ function protectReplyUrls(line: string, keep: (text: string) => string, scanTrai
     const suffixStart = end;
     const suffix: [string, number][] = [];
     let literalSuffix = '';
-    while (open.size && end > 0) {
-      if (token.endsWith('~~~', end)) {
-        const last = end;
-        while (token[end - 1] === '~') end--;
-        literalSuffix = token.slice(end, last) + literalSuffix;
-      } else if (close(token.slice(end - 2, end), suffix)) end -= 2;
-      else if (close(token.charAt(end - 1), suffix)) end--;
-      else if (/[*_~]/.test(token.charAt(end - 1))) {
-        end--;
-        literalSuffix = token.charAt(end) + literalSuffix;
-      } else break;
+    while (open.size && end > 0 && /[*_~]/.test(token[end - 1])) {
+      const char = token[end - 1];
+      let start = end - 1;
+      while (token[start - 1] === char) start--;
+      let slash = start;
+      while (token[slash - 1] === '\\') slash--;
+      const first = start + ((start - slash) % 2);
+      const width = end - first;
+      if (char === '~') {
+        if (width === 2 && close('~~', suffix)) end = first;
+      } else if (width && canCloseUrlRun(char, width)) {
+        while (end - first >= 2 && close(char + char, suffix)) end -= 2;
+        while (end > first && close(char, suffix)) end--;
+      }
+      literalSuffix = token.slice(start, end) + literalSuffix;
+      end = start;
     }
     for (const [marker, start] of suffix) preserveUnpaired(marker, start);
     output.push(keep(token.slice(0, end) + literalSuffix));
     textStart = index + suffixStart;
   }
-  if (scanTrailingText || line.includes('~~', textStart)) appendText(line.length);
+  if (scanTrailingText || escapedMarkers.size || line.includes('~~', textStart)) appendText(line.length);
   else output.push(line.slice(textStart));
   const unclosedStrike = open.get('~~')?.[0];
   if (unclosedStrike !== undefined) preserveUnpaired('~~', unclosedStrike);
