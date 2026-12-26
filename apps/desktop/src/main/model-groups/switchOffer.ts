@@ -301,7 +301,12 @@ export async function computeModelGroupSwitchOffer(
       );
       const failed = failedCurrent || failedOrigin || sameGroup || sameModel
         || (Boolean(unavailableDeviceId) && candidate.agentDeviceId === unavailableDeviceId);
-      if (failed) recordUnavailable(candidate);
+      // Local ACP routes inherit host cooldowns. A native success cannot clear a separate plugin cooldown.
+      const inheritedFailure = !candidate.agentDeviceId
+        && !!pluginEngineHostProviderIdFromProviderId(candidate.providerId)
+        && candidate.providerId !== (blockedDelegatedOrigin ? groupOriginBase.providerId : current.providerId)
+        && (failedCurrent || failedOrigin || sameGroup);
+      if (failed && !inheritedFailure) recordUnavailable(candidate);
       const locationBlocked = (restrictLocal && !!candidate.agentDeviceId)
         || (!!sshHostId && !isSameEngine(candidate, current))
         || (recovery?.readOnlyLocal === true && (!!candidate.agentDeviceId || candidate.agentKind === 'acp'));

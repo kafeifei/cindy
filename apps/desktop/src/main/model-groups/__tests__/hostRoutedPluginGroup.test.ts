@@ -746,8 +746,9 @@ describe('computeModelGroupSwitchOffer with host-routed ACP candidates', () => {
       providerId: COMMAND_ID,
       model,
     });
-    expect(recorded).toContain(DSH_OPENCODE);
+    expect(recorded).toEqual([OPENCODE_ID]);
 
+    recorded.length = 0;
     const pluginFailOffer = await computeModelGroupSwitchOffer(
       {
         readBinding: () => ({
@@ -772,10 +773,11 @@ describe('computeModelGroupSwitchOffer with host-routed ACP candidates', () => {
         visited: new Set(),
         accountUnavailable: false,
         connectionUnreachable: true,
-        recordUnavailable: () => {},
+        recordUnavailable: (candidate) => recorded.push(candidate.providerId),
         current: { agentKind: 'acp', providerId: DSH_OPENCODE, model },
       },
     );
+    expect(recorded).toEqual([DSH_OPENCODE]);
     expect(pluginFailOffer).toMatchObject({
       agentKind: 'cc',
       providerId: OPENCODE_ID,
