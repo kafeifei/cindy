@@ -1,3 +1,4 @@
+import { OWNER_TOKEN_LIMIT_UNREADABLE } from '../../shared/providerShareBudget.js';
 import { getActiveCatalog } from '../maker-host/active-catalog.js';
 import { getProviderShareHostSnapshot } from './providerShareHost.js';
 import { getProviderShareUsageStore, providerUsageLocalDay, providerShareUsageWindowStart } from './providerShareUsageStore.js';
@@ -46,7 +47,7 @@ export const memberBudgetDenial = service.denial;
 export const assertMemberBudget = service.assertAllowed;
 function readOwnerTokenLimitPolicy(providerId: string) {
   const rule = remoteModelAccess.read(providerId);
-  if (rule.ownerTokenLimitUnreadable) throwIpcError('PRECONDITION_FAILED', 'Owner token limit could not be read');
+  if (rule.ownerTokenLimitUnreadable) throwIpcError('PRECONDITION_FAILED', OWNER_TOKEN_LIMIT_UNREADABLE);
   return rule.ownerTokenLimit;
 }
 export function readOwnerTokenLimitStatus(providerId: string) {
