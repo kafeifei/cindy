@@ -568,6 +568,22 @@ test('Host SSH add fails closed without creating the SSH directory or home direc
   const freshPayload = { id: 'fresh', displayName: 'Fresh', hostname: 'fresh.invalid', user: 'someuser' };
   const exists = (target: string) => fs.existsSync(target);
 
+  for (const failure of [AbortSignal.abort().reason, new Error('PROFILE_HELD')]) {
+    const f = await sshFixture(t);
+    attachToPackagedHost(f, packagedRelease);
+    await fsp.rm(f.sshDir, { recursive: true, force: true });
+    f.ports.noSessionReferences = () => { throw failure; };
+    const warn = t.mock.method(console, 'warn', () => {});
+    try {
+      await assert.rejects(invoke(f.h, f.bridge, 'maker:remote-ssh:add', 'ssh', freshPayload),
+        error => error === failure);
+      assert.equal(warn.mock.callCount(), 0);
+      assert.equal(exists(f.sshDir), false);
+    } finally {
+      warn.mock.restore();
+    }
+  }
+
   {
     const f = await sshFixture(t);
     attachToPackagedHost(f, null);

@@ -168,7 +168,7 @@ export async function checkSshDirectoryLocation(
     };
     if (platform === 'win32') assertCurrent();
     const assertDeliveryCurrent = () => { fence.assertCurrent(); assertCurrent(); };
-    const ensureSshDir = (assertBeforeCreate: () => void) => {
+    const ensureSshDir = (assertBeforeCreate: () => void, onMkdirError: (error: unknown) => never) => {
       if (sshDirExists) return;
       assertBeforeCreate();
       const child = path.join(ssh[0].path, sshBase);
@@ -177,7 +177,7 @@ export async function checkSshDirectoryLocation(
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === 'ENOENT' || code === 'EEXIST') throw new SshDirectoryWriteUnavailableError('unavailable');
-        throw error;
+        return onMkdirError(error);
       }
       sshDirExists = true;
       const current = capture();
