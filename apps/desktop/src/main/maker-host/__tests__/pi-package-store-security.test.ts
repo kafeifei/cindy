@@ -765,6 +765,18 @@ describe('Pi package executable-code boundary', () => {
     }
   });
 
+  it('retries a failed command inspection for the paired forced skill read', async () => {
+    const pkg = await createSkillOnlyPackage('npm:paired-retry');
+    const store = await import('../pi-package-store.js');
+    runtime.listOutcomes.push({ stderr: 'list unavailable', exitCode: 1 });
+    const options = { forceReload: true, paletteRefreshId: 'retry' };
+    await store.listManagedPiPromptCommands(options);
+    await expect(store.resolveManagedPiPackageResources(options)).resolves.toMatchObject({
+      packageRoots: [await fs.realpath(pkg.root)],
+    });
+    expect(runtime.spawns.filter(({ args }) => args.includes('list'))).toHaveLength(2);
+  });
+
   it('shares one fresh inspection per forced palette pair in either order', async () => {
     await createSkillOnlyPackage('npm:paired-refresh');
     const store = await import('../pi-package-store.js');

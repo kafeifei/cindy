@@ -2461,7 +2461,12 @@ async function inspectAllPackagesServed(
     if (pair) {
       clearTimeout(pair.timer);
       paletteInspections.delete(id);
-      if (pair.kind !== read.kind && pair.identity === identityAtStart) return pair.pending;
+      if (pair.kind !== read.kind && pair.identity === identityAtStart) {
+        const joined = await pair.pending.catch(() => undefined);
+        if (joined && !joined.incomplete && !joined.superseded && !joined.identityMismatch) return joined;
+        // Retry independently with a new identity after the failed or invalidated walk.
+        return inspectAllPackagesServed(startupTiming, { ...options, paletteRead: undefined });
+      }
     }
   }
   if (inspectionCache && inspectionCache.identity === identityAtStart

@@ -17285,6 +17285,20 @@ describe('listing read coalescing and stale read invoke-result retirement', () =
     }
   });
 
+  it.each(['maker:list-agent-commands', 'maker:list-agent-skills'] as const)(
+    'coalesces concurrent forced %s reads across palette refresh IDs',
+    async (channel) => {
+      const coalescer = new RemoteListingReadCoalescer(() => 0);
+      const send = vi.fn(async () => ({ ok: true as const, result: [] }));
+      const reads = Array.from({ length: 4 }, (_, index) => coalescer.run(
+        'scope', 'desktop', { channel, args: ['pi', { forceReload: true, paletteRefreshId: String(index) }] },
+        'foreground', 5_000, undefined, (_priority, _budget, execute) => execute(), send,
+      ));
+      await Promise.all(reads);
+      expect(send).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('reports pre-write backpressure after one admission attempt', async () => {
     const coalescer = new RemoteListingReadCoalescer(() => 0);
     const failure = new DeviceLinkError('BACKPRESSURE', 'queue full');
