@@ -689,11 +689,13 @@ test('Host SSH add fails closed without creating the SSH directory or home direc
     const f = await sshFixture(t);
     attachToPackagedHost(f, packagedRelease);
     await fsp.rm(f.sshDir, { recursive: true, force: true });
+    const warnings: unknown[][] = [];
+    const warn = t.mock.method(console, 'warn', (...args: unknown[]) => { warnings.push(args); });
     const mkdirSync = fs.mkdirSync;
     const target = path.join(fs.realpathSync(path.dirname(f.sshDir)), path.basename(f.sshDir));
     const mock = t.mock.method(fs, 'mkdirSync', (dir: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
       if (path.resolve(String(dir)) === target) {
-        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+        throw Object.assign(new Error('permission denied: ' + target), { code: 'EACCES' });
       }
       return mkdirSync(dir, options as never);
     });
@@ -702,7 +704,9 @@ test('Host SSH add fails closed without creating the SSH directory or home direc
         error => code(error) === 'SSH_CONFIG_IO_FAILED');
     } finally {
       mock.mock.restore();
+      warn.mock.restore();
     }
+    assert.deepEqual(warnings, [['SSH directory mkdir failed', { code: 'EACCES' }]]);
     assert.equal(exists(f.sshDir), false);
   }
 });

@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { constants } from 'node:os';
 import {
   addManagedHostWithInclude,
   updateManagedHostFields,
@@ -164,6 +165,10 @@ export function createSshSettingsMutator(ports: SshSettingsPorts, guards: { chec
               location.ensureSshDir(commit);
             } catch (error) {
               if (error instanceof SshDirectoryWriteUnavailableError || isIpcError(error)) throw error;
+              const code = (error as NodeJS.ErrnoException | null)?.code;
+              console.warn('SSH directory mkdir failed', {
+                code: typeof code === 'string' && Object.hasOwn(constants.errno, code) ? code : 'UNKNOWN',
+              });
               throwIpcError('SSH_CONFIG_IO_FAILED', 'The SSH directory is unavailable');
             }
           }
