@@ -22,7 +22,7 @@ import { useHomeDeviceSelectionSync } from '@/session/useHomeDeviceSelectionSync
 import { useMobileHomeFilterContext, type MobileHomeFilterContext } from '@/widgets/useMobileHomeFilterContext';
 
 const storage = vi.hoisted(() => new Map<string, string>());
-const emptyDeletions = new Set<string>();
+const emptyDeletions: ReadonlyMap<string, symbol> = new Map();
 const emptyAliases = {};
 
 vi.mock('@react-native-async-storage/async-storage', () => ({

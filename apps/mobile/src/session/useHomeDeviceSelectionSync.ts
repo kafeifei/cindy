@@ -16,7 +16,7 @@ export function useHomeDeviceSelectionSync(input: {
   homeRelayRouteGeneration: number;
   homeDeviceDirectoryScopeKey: string;
   homeViewPreferencesHydrated: boolean;
-  homeDeviceDeletions: ReadonlySet<string>;
+  homeDeviceDeletions: ReadonlyMap<string, symbol>;
   restoredSelectionUnvalidatedRef: MutableRefObject<boolean>;
 }) {
   const {
