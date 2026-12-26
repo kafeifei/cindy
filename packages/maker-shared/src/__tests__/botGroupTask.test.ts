@@ -661,6 +661,28 @@ describe('live group task card (revision 2)', () => {
     expect(botGroupLiveTaskReplyLine(String.raw`\(a\\b <https://x.test> \] [next](d)`)).toBe(String.raw`\(a\b <https://x.test> \] next`);
   });
 
+  it('keeps a long link destination out of the summary between two bare URLs with backticks', () => {
+    const reply = 'See https://a.test/a`b and [docs](' + 'path/'.repeat(24) + ') https://b.test/c`d **done**';
+    expect(botGroupLiveTaskReplyLine(reply)).toBe('See https://a.test/a`b and docs https://b.test/c`d done');
+  });
+
+  it.each([
+    ['https://a.test/a`b and `__init__`', 'https://a.test/a`b and __init__'],
+    ['`__id__` https://a.test/`0`__v [docs](d)', '__id__ https://a.test/`0`__v docs'],
+    ['https://a.test/q[k]=a``b [doc](r) http://b.test/c``d', 'https://a.test/q[k]=a``b doc http://b.test/c``d'],
+    ['**https://a.test/x`y__z**[`__id__`](doc) **ok**', 'https://a.test/x`y__z__id__ ok'],
+    ['https://a.test/?k[v]=x`y[`[doc](d)`](guide) **ok**', 'https://a.test/?k[v]=x`y[doc](d) ok'],
+    ['https://a.test/a(b)`z[`]`](guide) **ok**', 'https://a.test/a(b)`z] ok'],
+    ['[doc](https://a.test/a`b)`__id__` [end](ref)', 'doc__id__ end'],
+    ['https://a.test/[x`y [doc](r) https://b.test/[c`d', 'https://a.test/[x`y doc https://b.test/[c`d'],
+    ['https://a.test/x` [docs](r) https://b.test/y`', 'https://a.test/x` docs https://b.test/y`'],
+    ['https://a.test/x`y `[literal](d)` [docs](doc)', 'https://a.test/x`y [literal](d) docs'],
+    ['`https://a.test/x`[docs](ref) **ok**', 'https://a.test/xdocs ok'],
+    ['``https://a.test/a`b`` [next](doc)', 'https://a.test/a`b next'],
+  ])('distinguishes backticks in bare URLs from inline code (case %#)', (reply, expected) => {
+    expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
+  });
+
   it('keeps backticks inside email autolinks separate from code and link labels', () => {
     const first = '<' + ['a`b', 'example.test'].join('@') + '>';
     const second = '<' + ['c`d', 'example.test'].join('@') + '>';

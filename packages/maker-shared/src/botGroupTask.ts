@@ -227,8 +227,16 @@ function indexReplyDollarMath(input: string, tokens: RegExp, ends: Map<number, n
   return indexed;
 }
 
-function replyDelimiterEnds(input: string, tokens: RegExp) {
-  const ends = new Map<number, number>();
+function replyUrlEnd(token: string, index: number, ends: ReadonlyMap<number, number>, targets?: ReadonlySet<number>): number {
+  for (const { 0: opener, index: offset } of token.matchAll(/\\[\\!]|\)|!?\[/g)) {
+    if (opener === ')' && targets?.has(index + offset)) return index + offset;
+    if (opener.endsWith('[') && ends.has(index + offset + opener.length - 1)) return index + offset;
+  }
+  return index + token.length;
+}
+
+function indexReplyCode(input: string, tokens: RegExp, delimiters: RegExp, ends: Map<number, number>): void {
+  if (!input.includes('`')) return;
   const ticks = new Map<number, number>();
   for (const { 0: token, index } of [...input.matchAll(/`+/g)].reverse()) {
     const close = ticks.get(token.length);
@@ -239,7 +247,42 @@ function replyDelimiterEnds(input: string, tokens: RegExp) {
     }
     ticks.set(token.length, index);
   }
+  if (!ends.size || !/https?:\/\//i.test(input)) return;
+  const hasLinks = input.includes('](');
+  const possibleLinks: { token: string; index: number }[] = [];
+  const skipOpeners = (map: Map<number, number>, url: string, index: number) => {
+    for (const run of url.matchAll(/`+/g)) {
+      const at = index + run.index;
+      map.delete(at);
+      if (input[at - 1] === '\\') map.delete(at + 1);
+    }
+  };
+  for (const { 0: token, index } of input.matchAll(tokens)) {
+    if (!/^https?:\/\//i.test(token) || !token.includes('`')) continue;
+    if (hasLinks && /[\[)]/.test(token)) possibleLinks.push({ token, index });
+    else skipOpeners(ends, token, index);
+  }
+  if (!possibleLinks.length) return;
+  const links = new Map(ends);
+  for (const { token, index } of possibleLinks) {
+    const label = token.search(/\[[^\[\]`]*`/);
+    skipOpeners(links, label < 0 ? token : token.slice(0, label), index);
+  }
+  indexReplyLinks(input, delimiters, links, 'links');
+  const targets = new Set<number>();
+  for (const [start, close] of links) {
+    if (input[start] === ']') targets.add(close);
+  }
+  for (const { token, index } of possibleLinks) {
+    const end = replyUrlEnd(token, index, links, targets);
+    skipOpeners(ends, input.slice(index, end), index);
+  }
+}
+
+function replyDelimiterEnds(input: string, tokens: RegExp) {
+  const ends = new Map<number, number>();
   const delimiters = /\\[\\$()\[\]`]|`+|\$+|[()\[\]]|[ \t]["']|<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>/g;
+  indexReplyCode(input, tokens, delimiters, ends);
   const indexedDollars = input.includes('$') && input.includes('](')
     ? indexReplyDollarMath(input, tokens, ends)
     : undefined;
@@ -380,11 +423,11 @@ function plainReplyLine(input: string): string {
   const literals: string[] = [];
   const keep = (text: string): string => {
     literals.push(text);
-    return '`' + (literals.length - 1) + '`';
+    return '<`' + (literals.length - 1) + '`>';
   };
   const linkBoundary = ' `link` ';
   const restore = (line: string) => line.replaceAll(linkBoundary, '')
-    .replace(/`(\d+)`/g, (_, index) => literals[Number(index)]);
+    .replace(/<`(\d+)`>/g, (_, index) => literals[Number(index)]);
   const parts: string[] = [];
   const labels: number[] = [];
   const scanWithMaskedUrlDollars = input.includes('$')
@@ -394,7 +437,7 @@ function plainReplyLine(input: string): string {
   let cursor = 0;
   let afterUrl = -1;
   const tokens =
-    /https?:\/\/(?:(?!\]\(|https?:\/\/)[^\s`<>"'，。！？；：、）】》」』”’—–…])+|\\(?:[\\!`(\[\]$]|\*+|_+|~+)|<|\$+|!?\[|\]|`+/gi;
+    /https?:\/\/(?:(?!\]\(|https?:\/\/)[^\s<>"'，。！？；：、）】》」』”’—–…])+|\\(?:[\\!`(\[\]$]|\*+|_+|~+)|<|\$+|!?\[|\]|`+/gi;
   const { ends, indexedDollars } = replyDelimiterEnds(scanWithMaskedUrlDollars, tokens);
   while (cursor < input.length) {
     tokens.lastIndex = cursor;
@@ -416,11 +459,7 @@ function plainReplyLine(input: string): string {
     parts.push(input.slice(cursor, index));
     cursor = tokens.lastIndex;
     if (/^https?:\/\//i.test(token)) {
-      for (const { 0: opener, index: offset } of token.matchAll(/\\[\\!]|!?\[/g)) {
-        if (!opener.endsWith('[') || !ends.has(index + offset + opener.length - 1)) continue;
-        cursor = index + offset;
-        break;
-      }
+      cursor = replyUrlEnd(token, index, ends);
       while (/[*_~]/.test(input.charAt(cursor - 1))) cursor--;
       afterUrl = cursor;
       parts.push(input.slice(index, cursor));
@@ -537,7 +576,7 @@ function protectReplyUrls(line: string, keep: (text: string) => string, scanTrai
     }
     output.push(line.slice(textStart, index));
   };
-  for (const { 0: token, index } of line.matchAll(/https?:\/\/(?:(?!https?:\/\/)[^\s`<>"'，。！？；：、）】》」』”’—–…])+/gi)) {
+  for (const { 0: token, index } of line.matchAll(/https?:\/\/(?:(?!https?:\/\/)[^\s<>"'，。！？；：、）】》」』”’—–…])+/gi)) {
     appendText(index);
     let end = token.length;
     while (end > 0 && '.,;:!?)]'.includes(token.charAt(end - 1))) end--;
