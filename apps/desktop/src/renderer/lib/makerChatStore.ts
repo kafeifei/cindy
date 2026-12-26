@@ -14266,7 +14266,12 @@ function reconcileRemoteMessages(sessionId: string, opts?: {
           releaseRemoteHistoryView(sessionId, view);
           return runRemoteReconcile(sessionId, { ...opts, force: true }, noteHydration);
         }
-        if (refreshSnapshot.error) throw refreshSnapshot.error;
+        if (refreshSnapshot.error) {
+          const failure = classifyHistoryPrefetchError(refreshSnapshot.error);
+          if (failure.kind === 'session-terminal' || failure.kind === 'device-unsupported') {
+            throw refreshSnapshot.error;
+          }
+        }
         {
           const liveRows = opts?.force ? [...rowsAtStart.values()].filter((row) => row.isStreaming) : [];
           const summaries = historyWorkSummaries(refreshSnapshot.items);
