@@ -509,6 +509,10 @@ describe('local file recovery and source gates through production IPC callbacks'
       withGhostInstallLock: async (_id: string, task: () => unknown) => task(),
       updateLocalGhostPackageLocked,
       installAndDock: vi.fn(),
+      isSameGhostMutationOwner: () => true,
+      markGhostRecommendationInstalled: vi.fn(),
+      broadcastGhostsChanged: vi.fn(),
+      log: { warn: vi.fn() },
     });
     await expect(installRemoteGhostFile(
       'peer', 'attachment', f.target.expectedInstalledInstanceId, f.target.expectedInstalledApproval, prompt, () => {},

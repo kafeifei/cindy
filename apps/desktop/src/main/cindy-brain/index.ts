@@ -9089,6 +9089,13 @@ export async function installOrUpdateLocalGhostPackageFromForge(
           } catch {
             log.warn('ghost recommendation install history unavailable');
           }
+          if (expected.isCurrent?.() !== false && isSameGhostMutationOwner(expected.mutationOwner)) {
+            try {
+              broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
+            } catch {
+              log.warn('failed to refresh plugin list after forge installation');
+            }
+          }
           return installedGhost;
         });
         await syncForgeAutoConsentInLock(ghost, false);
@@ -9862,9 +9869,22 @@ export async function installLocalPluginSharePackage(file: string, options: {
     if (existing) return await withGhostInstallLock(inspected.manifest.id, () => updateLocalGhostPackageLocked(
       manager, file, inspected, options.sha256, approval!, installedGhostStoragePart(existing), consent, undefined,
       () => { options.assertCurrent(); return true; }, updateSource?.sourceChanged, 'stored-release'));
-    return await installAndDock(manager, file, { ghostId: inspected.manifest.id, namespace: LOCAL_PLUGIN_NAMESPACE, enable: true,
+    const installed = await installAndDock(manager, file, { ghostId: inspected.manifest.id, namespace: LOCAL_PLUGIN_NAMESPACE, enable: true,
       registrySource: 'manual', manifestSource: 'stored-release', expectedPackageSha256: options.sha256,
       consent: { decision: consent, manifest: inspected.manifest }, beforePackagePlacement: options.assertCurrent });
+    if (isSameGhostMutationOwner(owner)) {
+      try {
+        markGhostRecommendationInstalled(installedGhostStoragePart(installed));
+      } catch {
+        log.warn('ghost recommendation install history unavailable');
+      }
+      try {
+        broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
+      } catch {
+        log.warn('failed to refresh plugin list after share installation');
+      }
+    }
+    return installed;
   } finally { release(); }
 }
 
@@ -9901,8 +9921,22 @@ async function installRemoteGhostFile(peer: string, attachment: string, target: 
       const current = () => { assertCurrent(); return true; };
       if (existing) await withGhostInstallLock(inspected.manifest.id, () => updateLocalGhostPackageLocked(
         manager, file, inspected, inspected.packageSha256, token!, installedGhostStoragePart(existing), consent, undefined, current, updateSource?.sourceChanged));
-      else await installAndDock(manager, file, { ghostId: inspected.manifest.id, namespace: LOCAL_PLUGIN_NAMESPACE, enable: true,
-        expectedPackageSha256: inspected.packageSha256, consent: { decision: consent, manifest: inspected.manifest }, beforePackagePlacement: assertCurrent });
+      else {
+        const installed = await installAndDock(manager, file, { ghostId: inspected.manifest.id, namespace: LOCAL_PLUGIN_NAMESPACE, enable: true,
+          expectedPackageSha256: inspected.packageSha256, consent: { decision: consent, manifest: inspected.manifest }, beforePackagePlacement: assertCurrent });
+        if (isSameGhostMutationOwner(owner)) {
+          try {
+            markGhostRecommendationInstalled(installedGhostStoragePart(installed));
+          } catch {
+            log.warn('ghost recommendation install history unavailable');
+          }
+          try {
+            broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
+          } catch {
+            log.warn('failed to refresh plugin list after remote installation');
+          }
+        }
+      }
     } finally { release(); }
   } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
 }
