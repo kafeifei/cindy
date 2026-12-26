@@ -223,6 +223,28 @@ describe('provider party usage store', () => {
     }
   });
 
+  it.each([
+    ['2026-11-23', 0],
+    ['2026-11-24', 500],
+    ['2026-12-23', 500],
+    ['2026-12-24', 0],
+  ] as const)('counts owner usage on %s only within the last 30 local calendar days', async (day, tokens) => {
+    let now = new Date(day + 'T12:00:00').getTime();
+    const store = createProviderPartyUsageStore(path.join(dir, 'owner-limit.json'), { now: () => now });
+    store.record({ kind: 'local' }, {
+      providerId: 'anthropic', kind: 'claude-code', memberKey: 'local', samples: [sample('opus', 450, 50)],
+    });
+    now = new Date(2026, 11, 23, 12).getTime();
+    await store.flush();
+    expect(store.tokenSnapshot('anthropic', 30)).toEqual({
+      available: true,
+      windowStart: '2026-11-24',
+      windowEnd: '2026-12-23',
+      nextWindowAt: new Date(2026, 11, 24).getTime(),
+      models: tokens ? [{ model: 'opus', tokens }] : [],
+    });
+  });
+
   it('keeps one ledger per account', async () => {
     owner.dir = path.join(dir, 'owner-a');
     currentProviderPartyUsageStore().record({ kind: 'local' }, { kind: 'pi', providerId: 'anthropic', memberKey: 'local', samples: [sample('m', 1, 1)] });
