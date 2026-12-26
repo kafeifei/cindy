@@ -95,6 +95,7 @@ export interface ModelGroupRecoveryRequest {
   discardUnavailableOnNull?: true;
   unavailableDeviceId?: string;
   overrideSelection?: ModelGroupSessionBinding['selection'];
+  recordInheritedFailure?(key: string): void;
   recordUnavailable(candidate: ModelGroupRoute['candidates'][number]): void;
   current: {
     agentKind: ModelGroupAgentKind;
@@ -266,14 +267,7 @@ export async function computeModelGroupSwitchOffer(
           .filter((model): model is string => Boolean(model)),
       ])
     : null;
-  const pendingUnavailable: ModelGroupRoute['candidates'] = [];
-  const recordUnavailable = (candidate: ModelGroupRoute['candidates'][number]) => {
-    if (recovery?.discardUnavailableOnNull) {
-      pendingUnavailable.push(candidate);
-      return;
-    }
-    recovery?.recordUnavailable(candidate);
-  };
+  const pendingUnavailable: Array<() => void> = [];
   const eligible: ModelGroupRoute = {
     ...route,
     candidates: route.candidates.map((candidate) => {
@@ -305,7 +299,14 @@ export async function computeModelGroupSwitchOffer(
         && !!pluginEngineHostProviderIdFromProviderId(candidate.providerId)
         && candidate.providerId !== (blockedDelegatedOrigin ? groupOriginBase.providerId : current.providerId)
         && (failedCurrent || failedOrigin || sameGroup);
-      if (failed && !inheritedFailure) recordUnavailable(candidate);
+      if (failed && recovery) {
+        // A dependent plugin is excluded for this turn without starting its own cooldown.
+        const record = inheritedFailure
+          ? () => recovery.recordInheritedFailure?.(key)
+          : () => recovery.recordUnavailable(candidate);
+        if (recovery.discardUnavailableOnNull) pendingUnavailable.push(record);
+        else record();
+      }
       const locationBlocked = (restrictLocal && !!candidate.agentDeviceId)
         || (!!sshHostId && !isSameEngine(candidate, current))
         || (recovery?.readOnlyLocal === true && (!!candidate.agentDeviceId || candidate.agentKind === 'acp'));
@@ -341,7 +342,7 @@ export async function computeModelGroupSwitchOffer(
     coolingRoutes: recovery?.manual ? undefined : recovery?.coolingRoutes,
   });
   if (!picked || picked.index === null) return null;
-  for (const failedCandidate of pendingUnavailable) recovery?.recordUnavailable(failedCandidate);
+  for (const record of pendingUnavailable) record();
   const entry = picked.trace[picked.index];
   const candidate = route.candidates[picked.index];
   const fromKey = blockedDelegatedOrigin && groupOriginBaseKey ? groupOriginBaseKey : currentKey;

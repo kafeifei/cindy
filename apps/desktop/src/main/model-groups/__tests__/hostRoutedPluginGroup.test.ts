@@ -10,6 +10,12 @@ import {
 } from '../../../shared/pluginEngines.js';
 import { isPluginEngineModelRouteAvailable } from '../../cindy-brain/ghostModelPicker.js';
 import { modelGroupFailureCooldown } from '../../maker-ipc/botCandidateRecovery.js';
+import {
+  clearSessionRuntimeControlState,
+  getSessionRuntimeControlSnapshot,
+  recordVisitedSessionRuntimeFallbackRoute,
+  startSessionRuntimeFallbackTurn,
+} from '../../maker-ipc/sessionRuntimeControl.js';
 import { buildAiModelGroupDiscovery, resolveModelLabel } from '../aiDiscovery.js';
 import { autoUsageSourceKey } from '../autoUsageProfile.js';
 import { createModelGroupResolver, type ModelGroupQuotaWindow } from '../resolver.js';
@@ -713,17 +719,20 @@ describe('computeModelGroupSwitchOffer with host-routed ACP candidates', () => {
     });
 
     const recorded: string[] = [];
-    const autoOffer = await computeModelGroupSwitchOffer(
+    const sessionId = 'session-host-fail-auto';
+    const snapshot = () => getSessionRuntimeControlSnapshot(sessionId);
+    const visited = new Set<string>();
+    const recover = (providerId: string) => computeModelGroupSwitchOffer(
       {
         readBinding: () => ({
           selection: { type: 'route', id: route.id },
-          pickedKey: modelGroupCandidateKey(route.candidates[0]),
+          pickedKey: modelGroupCandidateKey({ agentKind: 'cc', providerId, model }),
           at: NOW - 1_000,
         }),
         readSession: async () => ({
           source: 'user',
           agentKind: 'cc',
-          providerId: OPENCODE_ID,
+          providerId,
           model,
         }),
         isShared: () => false,
@@ -732,21 +741,33 @@ describe('computeModelGroupSwitchOffer with host-routed ACP candidates', () => {
         candidateFacts: (target, context, options) => resolver.candidateFacts(target, context, options),
         now: () => NOW,
       },
-      'session-host-fail-auto',
+      sessionId,
       {
-        visited: new Set(),
+        visited: new Set([...visited, ...snapshot().visitedRoutes]),
         accountUnavailable: true,
         discardUnavailableOnNull: true,
-        recordUnavailable: (candidate) => recorded.push(candidate.providerId),
-        current: { agentKind: 'cc', providerId: OPENCODE_ID, model },
+        recordInheritedFailure: (key) => recordVisitedSessionRuntimeFallbackRoute(sessionId, snapshot().generation, key),
+        recordUnavailable: (candidate) => {
+          visited.add(modelGroupCandidateKey(candidate));
+          recorded.push(candidate.providerId);
+        },
+        current: { agentKind: 'cc', providerId, model },
       },
     );
+    const autoOffer = await recover(OPENCODE_ID);
     expect(autoOffer).toMatchObject({
       agentKind: 'cc',
       providerId: COMMAND_ID,
       model,
     });
     expect(recorded).toEqual([OPENCODE_ID]);
+    expect(await recover(COMMAND_ID)).toBeNull();
+    expect(recorded).toEqual([OPENCODE_ID]);
+
+    expect(snapshot().coolingRoutes).toEqual([]);
+    startSessionRuntimeFallbackTurn(sessionId);
+    expect(snapshot().visitedRoutes).toEqual([]);
+    clearSessionRuntimeControlState(sessionId);
 
     recorded.length = 0;
     const pluginFailOffer = await computeModelGroupSwitchOffer(

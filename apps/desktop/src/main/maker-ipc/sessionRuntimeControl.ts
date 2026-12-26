@@ -500,6 +500,15 @@ export function startSessionRuntimeFallbackTurn(sessionId: string): void {
   states.get(sessionId)?.visitedRoutes.clear();
 }
 
+export function recordVisitedSessionRuntimeFallbackRoute(
+  sessionId: string,
+  expectedGeneration: number,
+  key: string,
+): void {
+  const state = stateFor(sessionId);
+  if (state.generation === expectedGeneration) state.visitedRoutes.add(key);
+}
+
 export function recordFailedSessionRuntimeFallbackCandidate(
   sessionId: string,
   expectedGeneration: number,

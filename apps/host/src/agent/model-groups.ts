@@ -26,6 +26,7 @@ import { claudeSource, codexSource, subscriptionAccountUsageWindows } from '../.
 import type { MenubarWindowInput } from '../../../desktop/src/main/menubar/snapshot.js';
 import {
   recordFailedSessionRuntimeFallbackCandidate,
+  recordVisitedSessionRuntimeFallbackRoute,
   type SessionRuntimeProfile,
 } from '../../../desktop/src/main/maker-ipc/sessionRuntimeControl.js';
 import type { ModelGroupRecovery } from '../../../desktop/src/main/maker-ipc/sessionRuntimeFallback.js';
@@ -489,6 +490,7 @@ export function createHostModelGroups(ports: HostModelGroupsPorts) {
       visited: excluded,
       ...recovery,
       ...('fromScheduledBaseline' in binding ? { overrideSelection: binding.selection } : {}),
+      recordInheritedFailure: (key) => recordVisitedSessionRuntimeFallbackRoute(sessionId, generation, key),
       recordUnavailable: (candidate) => {
         if (candidate.agentKind !== 'acp') {
           recordFailedSessionRuntimeFallbackCandidate(sessionId, generation, {

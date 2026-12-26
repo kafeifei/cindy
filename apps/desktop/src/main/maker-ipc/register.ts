@@ -2007,6 +2007,7 @@ import {
   captureSessionRuntimeControlOwnerEpoch,
   clearSessionRuntimeRouteChange,
   recordFailedSessionRuntimeFallbackCandidate,
+  recordVisitedSessionRuntimeFallbackRoute,
   getPendingSessionRuntimeMutation,
   applySessionRuntimeOverrideForStart,
   getSessionRuntimeControlSnapshot,
@@ -23081,6 +23082,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ...(readOnlyLocal ? { readOnlyLocal } : {}),
         ...('fromBotProfile' in binding || 'fromRecordedSelection' in binding || fromScheduledBaseline
           ? { overrideSelection: binding.selection } : {}),
+        recordInheritedFailure: (key) => recordVisitedSessionRuntimeFallbackRoute(sessionId, generation, key),
         recordUnavailable: (candidate) => {
           recordFailedSessionRuntimeFallbackCandidate(sessionId, generation, {
             ...current,
