@@ -313,13 +313,32 @@ describe('GitlabClient.uploadProjectFile() redirect safety', () => {
     expect((spy.mock.calls[0][1] as RequestInit).redirect).toBe('manual');
   });
 
-  it('follows same-host HTTPS redirect and uploads to the target URL', async () => {
+  it.each([301, 302, 303])('follows an upload %i with a bodyless GET', async (status) => {
+    const spy = vi
+      .fn<FetchImpl>()
+      .mockResolvedValueOnce(new Response(null, { status, headers: { location: '/result' } }))
+      .mockResolvedValueOnce(uploadBody());
+    const client = new GitlabClient({
+      token: 'SECRET-TOKEN',
+      baseUrl: 'https://gitlab.example.com',
+      projectPath: 'grp/proj',
+      fetchImpl: spy as unknown as typeof fetch,
+    });
+    await client.uploadProjectFile(new Uint8Array([1]), { filename: 'diagram.png' });
+    const [url, init] = spy.mock.calls[1];
+    expect(url).toBe('https://gitlab.example.com/result');
+    expect(init?.method).toBe('GET');
+    expect(init?.body).toBeUndefined();
+    expect(new Headers(init?.headers).get('PRIVATE-TOKEN')).toBe('SECRET-TOKEN');
+  });
+
+  it.each([307, 308])('follows same-host HTTPS %i and uploads to the target URL', async (status) => {
     const target = 'https://gitlab.example.com/api/v4/projects/grp%2Fproj/uploads?moved=1';
     const spy = vi
       .fn<FetchImpl>()
       .mockResolvedValueOnce(
         new Response(null, {
-          status: 307,
+          status,
           headers: { location: target },
         }),
       )

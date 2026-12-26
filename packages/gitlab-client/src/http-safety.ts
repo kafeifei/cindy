@@ -85,6 +85,17 @@ export async function fetchWithSafeRedirect(
         res.status,
       );
     }
+    const method = init.method?.toUpperCase() ?? 'GET';
+    if (
+      ((res.status === 301 || res.status === 302) && method === 'POST') ||
+      (res.status === 303 && method !== 'GET' && method !== 'HEAD')
+    ) {
+      const headers = new Headers(init.headers);
+      for (const name of ['Content-Encoding', 'Content-Language', 'Content-Location', 'Content-Type', 'Content-Length']) {
+        headers.delete(name);
+      }
+      init = { ...init, method: 'GET', body: undefined, headers };
+    }
     current = target;
   }
   throw new GitlabApiError(
