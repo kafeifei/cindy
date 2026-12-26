@@ -413,6 +413,52 @@ describe('live group task card (revision 2)', () => {
   });
 
   it.each([
+    ['Done~~old https://a.test/42~~', 'Doneold https://a.test/42'],
+    ['v2~~https://a.test/~user/a__b~~!', 'v2https://a.test/~user/a__b!'],
+    ['café~~旧版 https://a.test/x~~', 'café旧版 https://a.test/x'],
+    ['[v1~~old~~](guide)', 'v1old'],
+    ['[v1~~🙂~~](guide)', 'v1🙂'],
+    ['[v1~~old *~~](guide)', 'v1old *'],
+    ['v1~~file *~~ https://a.test/path*', 'v1file * https://a.test/path*'],
+    ['v1~~old **draft~~ new**', 'v1old **draft new**'],
+    ['**old ~~item** x~~', 'old ~~item x~~'],
+    ['**Done~~old https://a.test/42~~**', 'Doneold https://a.test/42'],
+    ['v1~~old https://a.test/42~~[docs](guide)', 'v1old https://a.test/42docs'],
+    ['v1~~draft [docs](guide)~~', 'v1draft docs'],
+    ['[a~~b~~c~~d~~e](v)后续', 'abcde后续'],
+    ['[v1~~old https://a.test/42~~](guide)', 'v1old https://a.test/42'],
+    ['[v1~~old!~~](guide) https://a.test/x~~', 'v1old! https://a.test/x~~'],
+    ['Done~~old~~v2 https://a.test/x~~', 'Doneoldv2 https://a.test/x~~'],
+    ['Done~~old [v1~~draft~~](r) https://a.test/x~~', 'Doneold v1draft https://a.test/x'],
+    ['Start https://a.test/x v1~~old~~v2', 'Start https://a.test/x v1oldv2'],
+    ['v1~~old~~ and `v2~~raw~~`', 'v1old and v2~~raw~~'],
+  ])('pairs intraword strikethrough in text, links and URL wrappers (case %#)', (reply, expected) => {
+    expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
+  });
+
+  it.each([
+    ['Done~~ old https://a.test/42~~', 'Done~~ old https://a.test/42~~'],
+    ['v1~~.log https://a.test/42~~', 'v1~~.log https://a.test/42~~'],
+    ['[v1~~(old)~~](ref)', 'v1~~(old)~~'],
+    ['[v1~~old!~~x](ref)', 'v1~~old!~~x'],
+    ['[v1~~old ~~](guide)', 'v1~~old ~~'],
+    ['[v1~~old](guide) https://a.test/x~~', 'v1~~old https://a.test/x~~'],
+    ['v1~~~old https://a.test/42~~~', 'v1~~~old https://a.test/42~~~'],
+    ['v1~~old https://a.test/42~~~', 'v1~~old https://a.test/42~~~'],
+    ['v1~~old https://a.test/42~', 'v1~~old https://a.test/42~'],
+    ['v1~old https://a.test/42~~', 'v1~old https://a.test/42~~'],
+    ['v1~~old https://a.test/42~~~~', 'v1~~old https://a.test/42~~~~'],
+    ['~~*See [~~https://a.test/x~~](guide)*~~后续', '~~See https://a.test/x~~后续'],
+    ['[v1~~old](guide)~~', 'v1~~old~~'],
+    ['v1~~[old](guide)~~', 'v1~~old~~'],
+    ['v1~~unfinished', 'v1~~unfinished'],
+    ['a~~old **~~x', 'a~~old **~~x'],
+    ['[v1~~old~~](ref) https://a.test/x~~id~~', 'v1old https://a.test/x~~id~~'],
+  ])('keeps literal tildes outside matched strikethrough (case %#)', (reply, expected) => {
+    expect(botGroupLiveTaskReplyLine(reply)).toBe(expected);
+  });
+
+  it.each([
     ['See__PR https://a.test/42__', 'See__PR https://a.test/42__'],
     ['See_PR https://a.test/42_', 'See_PR https://a.test/42_'],
     ['v2__PR https://a.test/a__b__!', 'v2__PR https://a.test/a__b__!'],
