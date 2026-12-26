@@ -80,7 +80,6 @@ export function registerWorkspaceMigrationWindow(
         if (!status) { invalidate(); return false; }
         return original();
       }
-      // Host binding can wait for migration startup. The attachment lifetime governs the stream.
       if (status.aborted || status !== attachment || status !== config.attachmentSignal?.()) {
         invalidate();
         return false;
