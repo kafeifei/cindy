@@ -9,10 +9,11 @@ import {
   routeBalanceKey,
   routeBalanceSignature,
   standaloneBalanceKey,
-  useRouteBalances,
+  useRouteBalancesState,
   type RouteBalance,
 } from '@/features/model-groups/relationGraph';
 import { isSourceRouteProviderId, SOURCE_ROUTE_PROVIDER_PREFIX } from '@/features/model-groups/sourceRouteProviders';
+import { usePluginEnginesSettled } from '@/hooks/usePluginEngines';
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { createOwnerScopedLruCache } from '@/lib/ownerScopedCache';
 
@@ -44,29 +45,23 @@ function MixedBalanceReader({ config, cacheKey, onChange }: {
   cacheKey: string;
   onChange: (balances: ReadonlyMap<string, RouteBalance>) => void;
 }) {
-  const balances = useRouteBalances(config);
+  const { balances, ready } = useRouteBalancesState(config);
+  const enginesSettled = usePluginEnginesSettled();
   const signature = [...balances].map(([key, balance]) => `${key}\u0000${routeBalanceSignature(balance)}`).join('\u0001');
   const latest = useRef(balances);
   latest.current = balances;
-  const lastNonEmptyRef = useRef<{
-    owner: ReturnType<typeof getDataOwnerGeneration>;
-    cacheKey: string;
-  } | null>(null);
   useEffect(() => {
     const current = latest.current;
     const currentOwner = getDataOwnerGeneration();
     if (current.size > 0) {
-      lastNonEmptyRef.current = { owner: currentOwner, cacheKey };
       mixedBalancesCache.set(cacheKey, current, currentOwner);
-    } else if (
-      lastNonEmptyRef.current?.owner === currentOwner
-      && lastNonEmptyRef.current.cacheKey === cacheKey
-    ) {
-      lastNonEmptyRef.current = null;
+    } else {
+      // 重开时加载中和组已删除都可能返回空表，等目录和账号池就绪再撤掉回填。
+      if (!ready || !enginesSettled) return;
       mixedBalancesCache.delete(cacheKey, currentOwner);
     }
     onChange(current);
-  }, [signature, cacheKey, onChange]);
+  }, [signature, cacheKey, ready, enginesSettled, onChange]);
   return null;
 }
 

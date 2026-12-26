@@ -2,12 +2,13 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const routeBalances = vi.hoisted(() => ({ current: new Map<string, unknown>() }));
+const routeBalances = vi.hoisted(() => ({ ready: true, current: new Map<string, unknown>() }));
 
 vi.mock('@/features/model-groups/relationGraph', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/features/model-groups/relationGraph')>();
-  return { ...actual, useRouteBalances: () => routeBalances.current };
+  return { ...actual, useRouteBalancesState: () => ({ balances: routeBalances.current, ready: routeBalances.ready }) };
 });
+vi.mock('@/hooks/usePluginEngines', () => ({ usePluginEnginesSettled: () => true }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 import { MixedBalanceProvider, useMixedBalanceLookup } from '../MixedBalance';
@@ -17,6 +18,7 @@ import type { ModelGroupsConfig } from '../../../../shared/modelGroups';
 
 afterEach(() => {
   cleanup();
+  routeBalances.ready = true;
   setDataOwnerGeneration(null);
 });
 
@@ -121,6 +123,7 @@ it('keeps the cached mixed balance while a remounted reader starts with empty ba
   const first = render(tree());
   expect(seen.at(-1)).toBe(40);
   first.unmount();
+  routeBalances.ready = false;
 
   routeBalances.current = new Map();
   seen.length = 0;
