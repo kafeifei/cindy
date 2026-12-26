@@ -95,6 +95,7 @@ export interface ModelGroupRecoveryRequest {
   discardUnavailableOnNull?: true;
   unavailableDeviceId?: string;
   overrideSelection?: ModelGroupSessionBinding['selection'];
+  isInheritedFailure?(key: string): boolean;
   recordInheritedFailure?(key: string): void;
   recordUnavailable(candidate: ModelGroupRoute['candidates'][number]): void;
   current: {
@@ -263,6 +264,7 @@ export async function computeModelGroupSwitchOffer(
     ? new Set<string>([
         canonicalSwitchOfferModel(current.model),
         ...Array.from(recovery?.visited ?? [])
+          .filter(key => !recovery?.isInheritedFailure?.(key))
           .map(visitedModelFromKey)
           .filter((model): model is string => Boolean(model)),
       ])

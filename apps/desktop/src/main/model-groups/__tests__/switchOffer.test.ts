@@ -72,6 +72,8 @@ import {
   clearSessionRuntimeControlState,
   getSessionRuntimeControlSnapshot,
   recordSessionRuntimeRouteChange,
+  isInheritedSessionRuntimeFallbackRoute,
+  recordVisitedSessionRuntimeFallbackRoute,
 } from '../../maker-ipc/sessionRuntimeControl.js';
 
 const NOW = Date.UTC(2026, 10, 11, 4);
@@ -128,6 +130,39 @@ function deps(overrides: {
 describe('automatic recovery and preflight routing', () => {
   const current = CANDIDATES[0];
   const request = { current, visited: new Set<string>(), accountUnavailable: true, recordUnavailable: vi.fn() };
+  it('keeps an untried model available on another host after a safety refusal', async () => {
+    const id = 'inherited-host-refusal';
+    const host = { ...current, providerId: 'custom:opencode-go' };
+    const plugin = { agentKind: 'acp' as const, providerId: 'acp-plugin:_root__dsh-acp:dsh@custom:opencode-go', model: 'opus' };
+    const next = CANDIDATES[3];
+    const candidates = [host, plugin, next, CANDIDATES[2]];
+    const config = { routes: [{ ...route('order'), candidates }] };
+    const visited = new Set<string>();
+    const recovery = {
+      visited,
+      isInheritedFailure: (key: string) => isInheritedSessionRuntimeFallbackRoute(id, key),
+      recordInheritedFailure: (key: string) => recordVisitedSessionRuntimeFallbackRoute(id, 0, key),
+      recordUnavailable: (candidate: ModelGroupCandidate) => visited.add(modelGroupCandidateKey(candidate)),
+    };
+    try {
+      const offer = await computeModelGroupSwitchOffer(
+        deps({ config, row: host, pickedKey: modelGroupCandidateKey(host) }), id,
+        { ...recovery, current: host, accountUnavailable: true },
+      );
+      expect(offer).toMatchObject(next);
+      const snapshot = getSessionRuntimeControlSnapshot(id);
+      expect(snapshot.visitedRoutes).toContain(modelGroupCandidateKey(plugin));
+      const afterRefusal = await computeModelGroupSwitchOffer(
+        deps({ config, row: next, pickedKey: modelGroupCandidateKey(next) }), id,
+        { ...recovery, visited: new Set([...visited, ...snapshot.visitedRoutes]),
+          current: next, accountUnavailable: false, excludeCurrentModel: true },
+      );
+      expect(afterRefusal).toMatchObject(CANDIDATES[2]);
+    } finally {
+      clearSessionRuntimeControlState(id);
+    }
+  });
+
   const matchingPeers = () => {
     const peers = [current, CANDIDATES[3], { ...current, providerId: 'acct-c' }];
     const base = deps({

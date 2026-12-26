@@ -170,7 +170,7 @@ interface SessionRuntimeControlState {
   pending: PendingSessionRuntimeMutation | null;
   pendingRouteExplicit: boolean;
   fallbackHop: number;
-  visitedRoutes: Set<string>;
+  visitedRoutes: Map<string, 'direct' | 'inherited'>;
   failedRoutes: Map<string, number>;
   lastRouteChange: SessionRuntimeRouteChange | null;
 }
@@ -191,7 +191,7 @@ function stateFor(sessionId: string): SessionRuntimeControlState {
       pending: null,
       pendingRouteExplicit: true,
       fallbackHop: 0,
-      visitedRoutes: new Set(),
+      visitedRoutes: new Map(),
       failedRoutes: new Map(),
       lastRouteChange: null,
     };
@@ -485,10 +485,10 @@ export function acceptSessionRuntimeMutation(params: {
   if (params.source === 'fallback') {
     state.fallbackHop += 1;
     if (params.previousProfile) {
-      state.visitedRoutes.add(routeKey(params.previousProfile));
+      state.visitedRoutes.set(routeKey(params.previousProfile), 'direct');
       state.failedRoutes.set(routeKey(params.previousProfile), Date.now());
     }
-    state.visitedRoutes.add(routeKey(params.profile));
+    state.visitedRoutes.set(routeKey(params.profile), 'direct');
   } else {
     state.fallbackHop = 0;
     state.visitedRoutes.clear();
@@ -506,7 +506,13 @@ export function recordVisitedSessionRuntimeFallbackRoute(
   key: string,
 ): void {
   const state = stateFor(sessionId);
-  if (state.generation === expectedGeneration) state.visitedRoutes.add(key);
+  if (state.generation === expectedGeneration && !state.visitedRoutes.has(key)) {
+    state.visitedRoutes.set(key, 'inherited');
+  }
+}
+
+export function isInheritedSessionRuntimeFallbackRoute(sessionId: string, key: string): boolean {
+  return states.get(sessionId)?.visitedRoutes.get(key) === 'inherited';
 }
 
 export function recordFailedSessionRuntimeFallbackCandidate(
@@ -516,7 +522,7 @@ export function recordFailedSessionRuntimeFallbackCandidate(
 ): boolean {
   const state = stateFor(sessionId);
   if (state.generation !== expectedGeneration) return false;
-  state.visitedRoutes.add(routeKey(profile));
+  state.visitedRoutes.set(routeKey(profile), 'direct');
   state.failedRoutes.set(routeKey(profile), Date.now());
   return true;
 }
@@ -605,7 +611,7 @@ export function getSessionRuntimeControlSnapshot(sessionId: string): SessionRunt
     effectiveOverride: state.effectiveOverride,
     pending: state.pending,
     fallbackHop: state.fallbackHop,
-    visitedRoutes: [...state.visitedRoutes],
+    visitedRoutes: [...state.visitedRoutes.keys()],
     coolingRoutes: [...state.failedRoutes.keys()],
     lastRouteChange: state.lastRouteChange,
   };
