@@ -1541,6 +1541,55 @@ it('keeps a fast mode reply from another account out of the current browser pref
   }
 });
 
+describe('shared Antigravity project memory hint', () => {
+  const hint = 'newChat.chatInput.sharedAntigravityMemoryHint';
+  const providerId = 'acp-plugin:antigravity:agy';
+  const share = 'share:received';
+  const common = { ...props, deviceLinkDeviceId: null, hideRuntimeControls: false, onSend: vi.fn() };
+
+  it('follows the draft selection and excludes local and same-account engines', () => {
+    const draft = (deviceId?: string, provider = providerId) => (
+      <ChatInput {...common} sessionId={undefined} agentDeviceId={deviceId ?? null}
+        pluginEngines={{ engines: [], active: { providerId: provider, deviceId, modelId: 'gemini' }, onSelect: vi.fn() }} />
+    );
+    const view = render(draft(share));
+    expect(screen.getByText(hint)).toBeTruthy();
+    view.rerender(draft());
+    expect(screen.queryByText(hint)).toBeNull();
+    view.rerender(draft('other-computer'));
+    expect(screen.queryByText(hint)).toBeNull();
+    view.rerender(draft(share, 'acp-plugin:grok-plugin:grok'));
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+
+  it('follows pending switches into and out of a shared engine in an existing task', () => {
+    const sessionId = 'shared-memory-hint';
+    const session = <ChatInput {...common} sessionId={sessionId} agentDeviceId={share} initialModel="gemini" runtimeAgentKind={null}
+      pluginEngineSession={{ providerId, engine: null, engineName: 'Antigravity', modelId: 'gemini', onSelectModel: vi.fn() }} />;
+    const view = render(<ChatInput {...common} sessionId={sessionId} />);
+    try {
+      act(() => {
+        makerChatStore.mirrorAgentSwitchIntent(sessionId, {
+          targetAgentKind: 'acp', providerId, model: 'gemini', agentDeviceId: share,
+        });
+      });
+      expect(screen.getByText(hint)).toBeTruthy();
+      act(() => { makerChatStore.clearAgentSwitchIntent(sessionId); });
+      view.rerender(session);
+      expect(screen.getByText(hint)).toBeTruthy();
+      act(() => {
+        makerChatStore.mirrorAgentSwitchIntent(sessionId, {
+          targetAgentKind: 'codex', providerId: 'openai', model: 'local', agentDeviceId: null,
+        });
+      });
+      expect(screen.queryByText(hint)).toBeNull();
+    } finally {
+      view.unmount();
+      makerChatStore.clearAgentSwitchIntent(sessionId);
+    }
+  });
+});
+
 it('shows the chosen host model while an existing task is waiting to switch to a plugin engine', async () => {
   const sessionId = 'pending-host-model';
   const key = 'grok-plugin:grok';

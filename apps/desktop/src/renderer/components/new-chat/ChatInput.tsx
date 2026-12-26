@@ -17,6 +17,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { isAntigravityEngine, isAntigravityProviderId } from '@cindy/maker-shared/branding';
 import { isScopedPeer, isSharedTaskPeer, readProviderShareGroupSize } from '@cindy/device-link';
 import { isProviderShareAgentDeviceId } from '../../../shared/providerShare';
 import { resolveVerifiedContextWindow } from '../../../shared/sessionContextWindow';
@@ -1547,6 +1548,17 @@ export function ChatInput({
       effort: pluginEngineSwitchIntent.effort ?? null,
     };
   }, [pluginEngineSwitchIntent, agentDeviceId, pluginEngines, pluginEngineChoiceLabel, t]);
+  const sharedPluginSelection = pluginEngineShareCatalogSkipped
+    ? pluginEnginePending ?? pluginEngineSession ?? pluginEngines?.active
+    : null;
+  const sharedPluginEngine = sharedPluginSelection && (
+    'engine' in sharedPluginSelection
+      ? sharedPluginSelection.engine
+      : findPluginEngineForDisplay(pluginEngines?.engines, sharedPluginSelection)
+  );
+  const showSharedAntigravityMemoryHint = sharedPluginEngine
+    ? isAntigravityEngine(sharedPluginEngine)
+    : isAntigravityProviderId(sharedPluginSelection?.providerId);
   const composerSelection = resolveComposerModelSelection({
     current: {
       agentKind: runtimeAgentKind ?? vendorKeyToAgentKind(vendorKey) ?? 'claude-code',
@@ -9589,6 +9601,11 @@ export function ChatInput({
                   if (storageKey) clearComposerDraft(storageKey);
                 }}
               />
+            )}
+            {!hideRuntimeControls && showSharedAntigravityMemoryHint && (
+              <p role="status" className="mt-1 px-2 text-12 text-[var(--text-secondary)]">
+                {t('newChat.chatInput.sharedAntigravityMemoryHint')}
+              </p>
             )}
             <div
               className={cn(
