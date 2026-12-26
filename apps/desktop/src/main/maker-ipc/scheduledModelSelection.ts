@@ -520,7 +520,6 @@ export async function applyScheduledModelSelection(
     || changesAccount;
   if (needsSwitch) {
     const { agentDeviceId: _location, ...harnessSelection } = resolved;
-    // Plugin admission needs the remote device even when the task stays there.
     const keepDevice = changesDevice || (resolved.agentKind === 'acp' && !!resolved.agentDeviceId);
     const result = await deps.switchHarness(keepDevice ? resolved : harnessSelection);
     if (!result.engineReady || result.retryPending) {

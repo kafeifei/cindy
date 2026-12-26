@@ -1,4 +1,3 @@
-import { applyScheduledModelSelection } from '../scheduledModelSelection';
 import { admitRemotePluginEngineSwitchTarget } from '../pluginEngineSessionAdmission';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -4760,7 +4759,6 @@ it.each(['available', 'missing', 'disabled'])('rechecks scheduled ACP on the cur
     applyModel: vi.fn(),
   });
   if (state === 'available') {
-    // Fresh ACP sessions start on send using the persisted route.
     const expected = { agentKind: 'acp', agentDeviceId: 'studio', providerId, model: 'test' };
     await expect(run).resolves.toMatchObject(expected);
     expect(row).toMatchObject(expected);
