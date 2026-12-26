@@ -1912,6 +1912,34 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
           : t('modelGroups.settings.temporarilyUnavailable');
       markIncomingUnavailable(node.id, reason, earliest);
     }
+    const scopedCodexQuota = (account: SubscriptionAccountView, models: readonly PluginQuotaModelRef[]) => {
+      const list = models.length > 0 ? models : [null];
+      let best: ReturnType<typeof codexSourceQuota> = null;
+      for (const model of list) {
+        const quota = codexSourceQuota(account, model?.id, now);
+        if (!quota || quota.left === null) continue;
+        if (!best || best.left === null || quota.left < best.left
+          || (quota.left === best.left && quota.exhausted && !best.exhausted)) {
+          best = quota;
+        }
+      }
+      return best;
+    };
+    const applyScopedBalance = (
+      node: MapNode,
+      rows: readonly { key: string; account: SubscriptionAccountView; left: number | null }[],
+      models: readonly PluginQuotaModelRef[],
+    ) => {
+      const scopedLeft: Record<string, number> = {};
+      const scopedExhausted: Record<string, boolean> = {};
+      for (const row of rows) {
+        const quota = all.get(row.key)?.subscriptionQuota ? scopedCodexQuota(row.account, models) : null;
+        scopedLeft[row.key] = quota?.left ?? row.left!;
+        if (quota) scopedExhausted[row.key] = quota.exhausted;
+      }
+      node.scopedLeft = scopedLeft;
+      if (Object.keys(scopedExhausted).length > 0) node.scopedExhausted = scopedExhausted;
+    };
     for (const node of [...sources.values(), ...members.values()]) {
       const candidate = node.candidate;
       if (!candidate) continue;
@@ -2007,7 +2035,7 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
           settleEmptyScope(node.detail ? `${node.name} · ${node.detail}` : node.name);
           continue;
         }
-        node.scopedLeft = Object.fromEntries(remote.map((row) => [row.key, row.left!]));
+        applyScopedBalance(node, remote, models);
         const rows = remote.filter((row) => !row.account.paused);
         if (rows.length === 0) {
           settledMembers.set(node.id, []);
@@ -2072,7 +2100,11 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
               .sort((a, b) => a.resetsAt - b.resetsAt)[0] ?? null;
           return left == null ? [] : [{ account, name, left, soon, quotaModel: tightest?.model }];
         });
-      node.scopedLeft = Object.fromEntries(every.map((row) => [nodeId('account', `${candidate.providerId}\u0000${row.account.id}`), row.left!]));
+      applyScopedBalance(
+        node,
+        every.map((row) => ({ ...row, key: nodeId('account', `${candidate.providerId}\u0000${row.account.id}`) })),
+        models,
+      );
       const rows = every.filter((row) => !row.account.paused && picked?.get(row.account.id) !== true);
       if (rows.length === 0) {
         if (picked) {
@@ -2285,6 +2317,7 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
           node.scopedResetSoon = scopedOwner.resetSoon ?? [];
           referenceCards.set(node.id, scopedOwner.usageCard ?? null);
           const memberScopedLeft: Record<string, number> = {};
+          const memberScopedExhausted: Record<string, boolean> = {};
           const sourceBalances = new Map<string, ScopedAccountBalance>();
           for (const sourceNode of sub.groups.flatMap((group) => group.sources)) {
             sourceBalances.set(sourceNode.id, {
@@ -2293,7 +2326,16 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
             });
             if (!sourceNode.scopedLeft) continue;
             for (const [accountId, value] of Object.entries(sourceNode.scopedLeft)) {
-              memberScopedLeft[accountId] = accountId in memberScopedLeft ? Math.min(memberScopedLeft[accountId]!, value) : value;
+              const previous = memberScopedLeft[accountId];
+              if (previous !== undefined && previous < value) continue;
+              memberScopedLeft[accountId] = value;
+              const exhausted = sourceNode.scopedExhausted?.[accountId];
+              if (exhausted !== undefined) {
+                memberScopedExhausted[accountId] = exhausted
+                  || (previous === value && memberScopedExhausted[accountId] === true);
+              } else if (previous === undefined || value < previous) {
+                delete memberScopedExhausted[accountId];
+              }
             }
           }
           const groupAccountIds = new Set(sub.edges.filter(edge => edge.displayOnly === 'remoteGroup').map(edge => edge.to));
@@ -2308,6 +2350,7 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
           if (groupLogins.size) referenceGroupAccounts.set(node, groupLogins);
           Object.assign(refScopedLeft, memberScopedLeft);
           node.scopedLeft = refScopedLeft;
+          if (Object.keys(memberScopedExhausted).length > 0) node.scopedExhausted = memberScopedExhausted;
           referenceSourceBalances.set(node, sourceBalances);
           continue;
         }

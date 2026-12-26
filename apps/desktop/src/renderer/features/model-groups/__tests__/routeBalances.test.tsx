@@ -2654,10 +2654,75 @@ describe('credits left on spent OpenAI subscriptions', () => {
     bucket.primary!.usedPercent = 86;
     bucket.secondary!.usedPercent = 50;
     const graph = graphOf(pool(spent('local', null)), pool(remote));
-    const source = graph.groups.flatMap(group => group.sources).find(node => node.candidate?.agentDeviceId === 'laptop');
-    expect(source?.subscriptionQuota?.left).toBe(14);
-    expect(source?.remoteCredits).toBeNull();
-    expect(graph.accounts.find(node => node.id === 'account:laptop\u0000openai\u0000remote')?.subscriptionQuota?.left).toBe(14);
+    const source = graph.groups.flatMap(group => group.sources).find(node => node.candidate?.agentDeviceId === 'laptop')!;
+    const remoteAccount = graph.accounts.find(node => node.id === 'account:laptop\u0000openai\u0000remote')!;
+    expect(source.subscriptionQuota?.left).toBe(14);
+    expect(source.remoteCredits).toBeNull();
+    expect(remoteAccount.subscriptionQuota?.left).toBe(14);
+    const nodes = new Map([...graph.groups.flatMap(group => [...group.routes, ...group.sources]), ...graph.accounts].map(node => [node.id, node]));
+    const traversal = createRelationGraphTraversal(graph.edges, nodes);
+    expect(traversal.accountBalance(source.id).get(remoteAccount.id)).toEqual({ left: 14, exhausted: false });
+    expect(traversal.accountBalance(routeBalanceKey('r')).get(remoteAccount.id)).toEqual({ left: 14, exhausted: false });
+  });
+
+  it('uses the hovered bucket quota and exhausted state for pooled local, remote, and referenced Codex accounts', () => {
+    const withSpark = (id: string, codexPrimary: number, codexSecondary: number, sparkPrimary: number) => {
+      const base = spent(id, { hasCredits: true, unlimited: false, balance: '19000' });
+      const codex = base.usage!.codex!.buckets.codex!;
+      base.usage!.codex!.buckets = {
+        codex: {
+          ...codex,
+          primary: { ...codex.primary!, usedPercent: codexPrimary },
+          secondary: { ...codex.secondary!, usedPercent: codexSecondary },
+        },
+        spark: {
+          limitId: 'spark', limitName: 'GPT-5.3-Codex-Spark', updatedAt: Date.now(),
+          primary: { usedPercent: sparkPrimary, windowMinutes: 10_080, resetsAt: nowSec() + HOUR }, secondary: null,
+        },
+      };
+      return base;
+    };
+    const localA = withSpark('local-a', 86, 50, 100);
+    const localB = withSpark('local-b', 100, 20, 75);
+    const remoteA = withSpark('remote-a', 86, 50, 100);
+    const remoteB = withSpark('remote-b', 100, 20, 75);
+    const codexCandidate = { agentKind: 'codex', providerId: 'openai', model: 'gpt-5.3-codex' } as const;
+    const sparkCandidate = { agentKind: 'codex', providerId: 'openai', model: 'gpt-5.3-codex-spark' } as const;
+    const owner = { id: 'pool-owner', name: 'Pool owner', strategy: 'weighted', sources: [{ providerId: 'openai' }] } satisfies ModelGroupSourceRoute;
+    const sparkChild = { id: 'pool-spark', name: 'Spark', strategy: 'weighted', candidates: [sparkCandidate], parent: { id: owner.id, name: owner.name, model: sparkCandidate.model } } satisfies ModelGroupRoute;
+    const graph = buildRelationGraph({
+      userRoutes: [
+        { id: 'codex-route', name: 'Codex', strategy: 'order', candidates: [codexCandidate, { ...codexCandidate, agentDeviceId: 'laptop' }] },
+        { id: 'spark-route', name: 'Spark', strategy: 'order', candidates: [sparkCandidate, { ...sparkCandidate, agentDeviceId: 'laptop' }] },
+        { id: 'ref-spark', name: 'Ref Spark', strategy: 'order', candidates: [{ ...sparkCandidate, merged: { id: owner.id, model: sparkCandidate.model } }] },
+      ],
+      providerRoutes: [{ route: owner, children: [sparkChild] }],
+      standalone: [],
+      pools: new Map([['openai', pool(localA, localB)]]),
+      remotePools: new Map([['laptop\u0000openai', pool(remoteA, remoteB)]]),
+      shareQuota: new Map(), providerGroups: {}, providerName: () => 'OpenAI', providerIcon: () => null, payAsYouGo: () => false,
+      decisions: [], liveQuota: new Map(), liveNames: new Map(), onOpenRoute: () => {}, providerOpener: null,
+      namesOf: () => ({ provider: { id: 'openai', auth: { method: 'oauth', native: 'codex' } } as ProviderView, modelName: 'sol', sourceName: 'OpenAI', sourceLabel: 'OpenAI', known: true, connected: true }), t, locale: 'en',
+    });
+    const nodes = new Map([...graph.groups.flatMap(group => [...group.routes, ...group.sources]), ...graph.accounts].map(node => [node.id, node]));
+    const traversal = createRelationGraphTraversal(graph.edges, nodes);
+    const localIdA = 'account:openai\u0000local-a';
+    const localIdB = 'account:openai\u0000local-b';
+    const remoteIdA = 'account:laptop\u0000openai\u0000remote-a';
+    const remoteIdB = 'account:laptop\u0000openai\u0000remote-b';
+    const codexHover = traversal.accountBalance(routeBalanceKey('codex-route'));
+    expect(codexHover.get(localIdA)).toEqual({ left: 14, exhausted: false });
+    expect(codexHover.get(localIdB)).toEqual({ left: 0, exhausted: true });
+    expect(codexHover.get(remoteIdA)).toEqual({ left: 14, exhausted: false });
+    expect(codexHover.get(remoteIdB)).toEqual({ left: 0, exhausted: true });
+    const sparkHover = traversal.accountBalance(routeBalanceKey('spark-route'));
+    expect(sparkHover.get(localIdA)).toEqual({ left: 0, exhausted: true });
+    expect(sparkHover.get(localIdB)).toEqual({ left: 25, exhausted: false });
+    expect(sparkHover.get(remoteIdA)).toEqual({ left: 0, exhausted: true });
+    expect(sparkHover.get(remoteIdB)).toEqual({ left: 25, exhausted: false });
+    const refHover = traversal.accountBalance(routeBalanceKey('ref-spark'));
+    expect(refHover.get(localIdA)).toEqual({ left: 0, exhausted: true });
+    expect(refHover.get(localIdB)).toEqual({ left: 25, exhausted: false });
   });
 
   it('marks a single local account source with its remaining credits', () => {
