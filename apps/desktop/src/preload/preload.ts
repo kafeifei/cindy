@@ -269,6 +269,7 @@ import {
 } from '../shared/applicationMenuCommands';
 import type {
   LocalThemeOpenDirResult,
+  LocalThemeRemoveResult,
   LocalThemesResult,
   LocalThemeWriteRequest,
   LocalThemeWriteResult,
@@ -661,6 +662,7 @@ const fanOutGitContextPrStatusChanged = createIpcFanOut('git-context:pr-status-c
 const fanOutGithubConnected = createIpcFanOut('git-context:github-connected');
 const fanOutGithubSetupOpen = createIpcFanOut('git-context:github-setup:open');
 const fanOutSystemTransientNetworkError = createIpcFanOut('system:transient-network-error');
+const fanOutMainRendererOomRecovery = createIpcFanOut('main-renderer:oom-recovered');
 const fanOutFindInPageResult = createIpcFanOut('find-in-page:result');
 const fanOutSelectionContextMenuAddToChat = createIpcFanOut(
   SELECTION_CONTEXT_MENU_ADD_TO_CHAT_CHANNEL,
@@ -1346,6 +1348,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }
     }),
 
+  onMainRendererOomRecovery: (
+    callback: (payload: { reason: 'oom'; route?: string }) => void,
+  ): (() => void) =>
+    fanOutMainRendererOomRecovery((payload) => {
+      if (payload && typeof payload === 'object' && (payload as { reason?: unknown }).reason === 'oom') {
+        const route = (payload as { route?: unknown }).route;
+        callback({ reason: 'oom', ...(typeof route === 'string' ? { route } : {}) });
+      }
+    }),
+
   logToMain: (
     level: 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal',
     scope: string,
@@ -1373,6 +1385,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openDir: (): Promise<LocalThemeOpenDirResult> => ipcRenderer.invoke('local-themes:open-dir'),
     importExternal: (): Promise<LocalThemeImportResult> =>
       ipcRenderer.invoke('local-themes:import') as Promise<LocalThemeImportResult>,
+    remove: (id: string): Promise<LocalThemeRemoveResult> =>
+      ipcRenderer.invoke('local-themes:remove', id) as Promise<LocalThemeRemoveResult>,
     onChanged: (cb: (payload: LocalThemesResult) => void): (() => void) =>
       fanOutLocalThemesChanged((data) => cb(data as LocalThemesResult)),
   },
@@ -2922,22 +2936,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelAuthorization: (): Promise<{ ok: true }> =>
       ipcRenderer.invoke('wechatBot:cancel-authorization'),
     unbind: (): Promise<{ ok: true }> => ipcRenderer.invoke('wechatBot:unbind'),
-    getChannelSettings: (): Promise<{
+    getChannelSettings: async (): Promise<{
       version: 1;
       workingDir: string | null;
-      workingDirAvailable: boolean; companionBotId?: string;
-    }> => ipcRenderer.invoke('wechatBot:get-channel-settings'),
+      workingDirAvailable: boolean; companionBotId?: string; syncDesktopReplies?: boolean;
+    }> => {
+      try {
+        return await ipcRenderer.invoke('wechatBot:get-channel-settings:v2');
+      } catch (error) {
+        if (extractIpcError(error)?.code !== 'UNSUPPORTED_CAPABILITY') throw error;
+        return ipcRenderer.invoke('wechatBot:get-channel-settings');
+      }
+    },
     setCompanion: (botId: string | null, options?: { allowReassign?: boolean }): Promise<{
-      version: 1; workingDir: string | null; workingDirAvailable: boolean; companionBotId?: string;
+      version: 1; workingDir: string | null; workingDirAvailable: boolean; companionBotId?: string; syncDesktopReplies?: boolean;
     }> => ipcRenderer.invoke('wechatBot:set-companion', botId, options),
+    setSyncDesktopReplies: (enabled: boolean): Promise<{
+      version: 1; workingDir: string | null; workingDirAvailable: boolean; companionBotId?: string; syncDesktopReplies?: boolean;
+    }> => ipcRenderer.invoke('wechatBot:set-sync-desktop-replies', enabled),
     chooseWorkingDirectory: (): Promise<{
       canceled: boolean;
-      state: { version: 1; workingDir: string | null; workingDirAvailable: boolean; companionBotId?: string };
+      state: { version: 1; workingDir: string | null; workingDirAvailable: boolean; companionBotId?: string; syncDesktopReplies?: boolean };
     }> => ipcRenderer.invoke('wechatBot:choose-working-directory'),
     resetWorkingDirectory: (): Promise<{
       version: 1;
       workingDir: string | null;
-      workingDirAvailable: boolean; companionBotId?: string;
+      workingDirAvailable: boolean; companionBotId?: string; syncDesktopReplies?: boolean;
     }> => ipcRenderer.invoke('wechatBot:reset-working-directory'),
     onStateChange: fanOutWechatBotStateChange,
     onChannelSettingsChange: fanOutWechatChannelSettingsChange,
@@ -5322,6 +5346,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     unsubscribe: (deviceId: string, topics: string[]): Promise<{ ok: true }> =>
       ipcRenderer.invoke('device-link:topic-unsubscribe', { deviceId, topics }),
     disconnectAll: (): Promise<{ ok: true }> => ipcRenderer.invoke('device-link:disconnect-all'),
+    disconnectController: (deviceId: string): Promise<{ ok: true }> =>
+      ipcRenderer.invoke('device-link:disconnect-all', { deviceId }),
     revoke: (deviceId: string): Promise<{ ok: true } | { ok: false; pending: true; confirmationId: string }> =>
       ipcRenderer.invoke('device-link:revoke', { deviceId }),
     restore: (deviceId: string): Promise<{ ok: true } | { ok: false; pending: true; confirmationId: string }> =>
@@ -5721,6 +5747,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   worktreeCleanupCandidatesV2: (req: import('../shared/worktreeWorkspaceClutter').WorktreeCleanupCandidatesRequest & { refreshSizes?: boolean; sizesStale?: boolean; cacheOnly?: boolean }): Promise<import('../shared/worktreeWorkspaceClutter').WorktreeCleanupCandidatesResponse> => ipcRenderer.invoke('worktree:cleanup-candidates:v2', req),
   worktreeCleanupCandidatesV3: (req: import('../shared/worktreeWorkspaceClutter').WorktreeCleanupCandidatesRequest & { refreshSizes?: boolean; sizesStale?: boolean; cacheOnly?: boolean; viewId?: string } & import('../shared/worktreeWorkspaceClutter').WorktreeStoragePageRequest): Promise<import('../shared/worktreeWorkspaceClutter').WorktreeCleanupCandidatesResponse> => ipcRenderer.invoke('worktree:cleanup-candidates:v3', req),
   worktreeOpenMultiboxUi: (req: import('../shared/worktreeWorkspaceClutter').WorktreeOpenMultiboxUiRequest): Promise<import('../shared/worktreeWorkspaceClutter').WorktreeOpenMultiboxUiResult> => ipcRenderer.invoke('worktree:open-multibox-ui', req),
+  worktreeCandidateSize: (request: import('../shared/worktreeWorkspaceClutter').WorktreeCandidateSizeRequest): Promise<import('../shared/worktreeWorkspaceClutter').WorktreeCandidateSize | null> => ipcRenderer.invoke('worktree:candidate-size:v1', request),
   worktreeCurrentSize: (request: { sessionId: string; viewId: string; cancel?: boolean }): Promise<{ bytes: number; measuredAt: number } | null> => ipcRenderer.invoke('worktree:current-size:v1', request),
   worktreeCleanupIdle: (req: import('../shared/worktreeWorkspaceClutter').WorktreeDirectCleanupRequest): Promise<import('../shared/worktreeWorkspaceClutter').WorktreeDirectCleanupResult> => ipcRenderer.invoke('worktree:cleanup-idle', req),
   worktreeGetAutoCleanupPolicy: (): Promise<import('../shared/worktreeWorkspaceClutter').WorktreeAutoCleanupPolicy> => ipcRenderer.invoke('worktree:get-auto-cleanup-policy'),
@@ -6683,7 +6710,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('maker:collaboration-settings:get'),
       listExecutionDevices: (): Promise<unknown> =>
         ipcRenderer.invoke('maker:orca:execution-devices'),
-      setCollaborationSetting: (key: string, value: number | import('@cindy/maker-shared/orca-team').OrcaRemoteWorkerDefault | null): Promise<unknown> =>
+      setCollaborationSetting: (key: string, value: number | import('../shared/botRotationSettings').BotRotationSettings | import('@cindy/maker-shared/orca-team').OrcaRemoteWorkerDefault | null): Promise<unknown> =>
         ipcRenderer.invoke('maker:collaboration-settings:set', { key, value }),
       resetCollaborationSettings: (): Promise<unknown> =>
         ipcRenderer.invoke('maker:collaboration-settings:reset'),
@@ -7955,6 +7982,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         expectedAgentSwitchRevision,
         selection,
       ),
+    withdrawFailedAgentSwitch: (sessionId: string, token: string): Promise<boolean> =>
+      ipcRenderer.invoke('maker:withdraw-failed-agent-switch', sessionId, token),
     switchSessionAgent: (
       sessionId: string,
       targetAgentKind: 'claude-code' | 'codex' | 'pi' | 'acp',
