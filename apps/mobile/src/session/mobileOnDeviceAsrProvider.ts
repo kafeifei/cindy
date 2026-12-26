@@ -89,7 +89,6 @@ export async function checkOnDeviceSpeechAvailability(
   if (!mod || typeof mod.availability !== 'function') return 'unsupported';
   try {
     const raw = await mod.availability(normalized);
-    // Android reports an inconclusive support check as unavailable. Only cache definitive results.
     if (raw !== 'ready' && raw !== 'needsDownload' && raw !== 'unsupported') return 'unsupported';
     availabilityCache.set(normalized, raw);
     return raw;
