@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,7 @@ vi.mock('@/lib/scrollbarAutoHide', () => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -34,6 +35,53 @@ async function flushFocusScope(): Promise<void> {
 }
 
 describe('DropdownMenu and ConfirmDialog focus handoff', () => {
+  it.each(['click', 'Enter'])('keeps focus in new content after menu exit via %s', async (action) => {
+    vi.stubGlobal('CSS', { escape: (value: string) => value });
+    const getStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      const style = getStyle(element);
+      if (element.getAttribute('role') === 'menu') {
+        Object.defineProperty(style, 'animationName', {
+          configurable: true,
+          get: () => element.getAttribute('data-state') === 'closed' ? 'float-out' : 'float-in',
+        });
+      }
+      return style;
+    });
+
+    function Harness() {
+      const [opened, setOpened] = useState(false);
+      return (
+        <>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger>Add tab</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onSelect={() => setOpened(true)}>Terminal</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {opened && <input autoFocus />}
+        </>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Add tab' }));
+    const menu = await screen.findByRole('menu');
+    fireEvent(menu, Object.assign(new Event('animationstart'), { animationName: 'float-in' }));
+    if (action === 'click') await user.click(screen.getByRole('menuitem'));
+    else await user.keyboard('{ArrowDown}{Enter}');
+
+    const input = await screen.findByRole('textbox');
+    expect(menu.isConnected).toBe(true);
+    expect(menu.getAttribute('data-state')).toBe('closed');
+    expect(document.activeElement).toBe(input);
+    fireEvent(menu, Object.assign(new Event('animationend'), { animationName: 'float-out' }));
+    await waitFor(() => expect(menu.isConnected).toBe(false));
+    await flushFocusScope();
+    expect(document.activeElement).toBe(input);
+  });
+
   it('does not return ConfirmDialog focus to an unrelated modal={false} menu dismissed by clicking outside', async () => {
     const user = userEvent.setup();
     let dialogFocusEvents = 0;

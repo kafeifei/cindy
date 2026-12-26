@@ -452,18 +452,18 @@ const DropdownMenuContent = React.forwardRef<
           }}
           onFocusOutside={(event) => {
             onFocusOutside?.(event);
-            if (
-              outsideGuard.blockOutsideClick ||
-              !outsideGuard.open ||
-              outsideGuard.selectingItemRef.current
-            ) {
-              event.preventDefault();
-            }
+            if (outsideGuard.blockOutsideClick) event.preventDefault();
           }}
           onInteractOutside={(event) => {
             onInteractOutside?.(event);
             if (!event.defaultPrevented) {
               const originalEvent = event.detail.originalEvent;
+              // 菜单项打开确认框也会移走焦点。这里只区分关闭原因，仍让 Radix 记录外部焦点，
+              // 避免退场结束时从新打开的输入框夺回焦点。
+              if (
+                !('button' in originalEvent) &&
+                (!outsideGuard.open || outsideGuard.selectingItemRef.current)
+              ) return;
               const isRightClick =
                 'button' in originalEvent &&
                 (originalEvent.button === 2 || (originalEvent.button === 0 && originalEvent.ctrlKey === true));
