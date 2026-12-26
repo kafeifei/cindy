@@ -103,7 +103,15 @@ vi.mock('../ProvidersSection', async () => {
   return { ProvidersSection };
 });
 vi.mock('../McpServersSection', () => ({ McpServersSection: Stub }));
-vi.mock('../RemoteControlSection', () => ({ RemoteControlSection: Stub }));
+vi.mock('../RemoteControlSection', async () => {
+  const { useRemoteDevicesDeepLink } = await import('../useRemoteDevicesDeepLink');
+  return {
+    RemoteControlSection() {
+      const { devicesOpen, toggleDevices } = useRemoteDevicesDeepLink();
+      return <button aria-expanded={devicesOpen} onClick={toggleDevices}>Devices</button>;
+    },
+  };
+});
 vi.mock('../LocalAgentSection', () => ({ LocalAgentSection: Stub }));
 vi.mock('@/features/device-link/SharedTaskDialog', () => ({ SharedTaskDialog: Stub }));
 vi.mock('../NotificationSection', () => ({ NotificationSection: Stub }));
@@ -306,6 +314,28 @@ describe('SettingsView Escape', () => {
     await waitFor(() => expect(providersStub.mounts).toBe(mounted + 1));
     if (action === 'escape') pressEscape();
     else fireEvent.click(screen.getByRole('button', { name: 'settings.back' }));
+    await waitFor(() => expect(location()).toBe('/task/team?kept=1'));
+    expect(screen.getByTestId('location-state').textContent).toBe(JSON.stringify(returnState));
+  });
+
+  it('returns to the team after collapsing devices opened from settings search', async () => {
+    auth.mode = 'cloud';
+    auth.user = { name: '小鱼', membershipKind: 'personal' };
+    const owner = getDataOwnerGeneration();
+    const returnState = { restoreOrcaTeam: { kind: 'enable-team', leadSessionId: 'team', owner } };
+    renderSettings({
+      pathname: '/settings',
+      state: { returnTo: '/task/team?kept=1', returnState, returnOwner: owner },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'settings.search.ariaLabel' }), {
+      target: { value: '我的设备' },
+    });
+    fireEvent.click(await screen.findByRole('option'));
+    await waitFor(() => expect(location()).toContain('section=remoteControl.devices'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Devices', expanded: true }));
+    await waitFor(() => expect(location()).toBe('/settings?tab=remote-control'));
+
+    pressEscape();
     await waitFor(() => expect(location()).toBe('/task/team?kept=1'));
     expect(screen.getByTestId('location-state').textContent).toBe(JSON.stringify(returnState));
   });
