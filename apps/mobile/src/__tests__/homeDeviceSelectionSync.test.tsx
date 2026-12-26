@@ -18,6 +18,7 @@ import {
   readHomeViewPreferences,
   saveHomeViewPreferences,
 } from '@/session/homeViewPreferenceStore';
+import * as preferenceStore from '@/session/homeViewPreferenceStore';
 import { getHomeViewSession } from '@/session/homeViewSession';
 import { buildMobileHomePresentation } from '@/session/mobileHome';
 import { useVisibleMemo } from '@/utils/useVisibleMemo';
@@ -74,9 +75,11 @@ function Harness({
   snapshot,
   hydrated = true,
   onInitialCapture,
+  onSelection,
 }: {
   snapshot?: { ids: string[]; route: number | null; visible: boolean };
   hydrated?: boolean;
+  onSelection?: (selection: typeof homeState) => void;
   onInitialCapture?: (expected: { relayRouteGeneration: number; directoryScopeKey: string; writeSeq: number }) => void;
 }) {
   const viewSession = getHomeViewSession();
@@ -104,6 +107,7 @@ function Harness({
     restoredSelectionUnvalidatedRef,
   });
 
+  onSelection?.(homeState);
   const listVisible = snapshot?.visible ?? false;
   const devices = useVisibleMemo(listVisible, () => (snapshot?.ids ?? []).map(deviceId => ({
     deviceId, name: deviceId, canOpen: true, state: 'online',
@@ -303,6 +307,42 @@ it('restores selection across relay switches under React StrictMode', async () =
   });
   expect(homeState.selectedDeviceId).toBe('dev-strict');
   expect(filterState.preferences.selectedDevice?.deviceId).toBe('dev-strict');
+});
+
+it('keeps a manual selection when another home surface finishes its relay read late', async () => {
+  const owner = getMobileAuthOwner();
+  await saveHomeViewPreferences({
+    selectedDevice: { deviceId: 'dev-x', name: 'Mac X' },
+    selectedDeviceOwner: owner.accountKey,
+  });
+  let retained!: typeof homeState;
+  let drawer!: typeof homeState;
+  root = createRoot(document.createElement('div'));
+  await act(async () => {
+    root!.render([
+      createElement(Harness, { key: 'home', onSelection: value => { retained = value; } }),
+      createElement(Harness, { key: 'drawer', onSelection: value => { drawer = value; } }),
+    ]);
+  });
+
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const read = readHomeViewPreferences;
+  const spy = vi.spyOn(preferenceStore, 'readHomeViewPreferences').mockImplementationOnce(async (...args) => {
+    const preferences = await read(...args);
+    await gate;
+    return preferences;
+  });
+  try {
+    await act(async () => { setActiveSelfHostedRelay(RELAY_A); });
+    expect(drawer.selectedDeviceId).toBe('dev-x');
+    await act(async () => { drawer.selectDevice('dev-y'); });
+    await act(async () => { release(); });
+    expect(retained.selectedDeviceId).toBe('dev-y');
+    expect(drawer.selectedDeviceId).toBe('dev-y');
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 it('does not let an in-flight relay preference read overwrite a manual selection', async () => {

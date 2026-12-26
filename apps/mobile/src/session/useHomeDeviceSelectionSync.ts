@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
+import { useCallback, useEffect, type MutableRefObject } from 'react';
 import { getMobileAuthOwner, isMobileAuthOwnerCurrent, type MobileAuthOwnerGeneration } from '@/auth/authOwnerGeneration';
 import { getSelfHostedRelayRouteGeneration } from '@/device-link/selfHostedRelayRouting';
 import { getHomeDeviceDirectoryScopeKey } from './homeDeviceDirectoryScope';
@@ -49,7 +49,7 @@ export function useHomeDeviceSelectionSync(input: {
     'restoredDeviceName',
     null,
   );
-  const writeSeqRef = useRef(0);
+  const writeSeqRef = viewSession.read('selectedDeviceWriteSeqRef', () => ({ current: 0 }));
 
   const selectedDeviceScopeMismatch = storedSelectedDeviceDirectory !== homeDeviceDirectoryScopeKey;
   const selectedDeviceDeleted = storedSelectedDeviceId !== null && homeDeviceDeletions.has(storedSelectedDeviceId);
@@ -61,13 +61,13 @@ export function useHomeDeviceSelectionSync(input: {
     setSelectedDeviceDirectory(getHomeDeviceDirectoryScopeKey(getMobileAuthOwner().accountKey));
     setSelectedDeviceId(deviceId);
     setRestoredDeviceName(null);
-  }, [restoredSelectionUnvalidatedRef, setRestoredDeviceName, setSelectedDeviceDirectory, setSelectedDeviceId]);
+  }, [restoredSelectionUnvalidatedRef, setRestoredDeviceName, setSelectedDeviceDirectory, setSelectedDeviceId, writeSeqRef]);
 
   const clearSelectedDeviceMemory = useCallback(() => {
     writeSeqRef.current += 1;
     setSelectedDeviceId(null);
     setRestoredDeviceName(null);
-  }, [setRestoredDeviceName, setSelectedDeviceId]);
+  }, [setRestoredDeviceName, setSelectedDeviceId, writeSeqRef]);
 
   const applyInitialSelectedDevice = useCallback((
     selectedDevice: { deviceId: string; name: string } | null,
@@ -96,6 +96,7 @@ export function useHomeDeviceSelectionSync(input: {
     setSelectedDeviceDirectory,
     setSelectedDeviceId,
     viewSession,
+    writeSeqRef,
   ]);
 
   useEffect(() => {
@@ -146,6 +147,7 @@ export function useHomeDeviceSelectionSync(input: {
     setSelectedDeviceDirectory,
     setSelectedDeviceId,
     viewSession,
+    writeSeqRef,
   ]);
 
   return {
