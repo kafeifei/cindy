@@ -35,7 +35,7 @@ export interface ChatReadsSession {
 
 export interface ChatReadsIdentity {
   self: string;
-  projection: Pick<Projection, 'memberName' | 'messageView' | 'messageViews' | 'shownMessages'>;
+  projection: Pick<Projection, 'isAssistant' | 'memberName' | 'messageView' | 'messageViews' | 'shownMessages'>;
   capabilities: { supportsGroupThreadIndex?: boolean; supportsMessageReaders?: boolean };
   localBotId?(actorId: string): string | undefined;
 }
