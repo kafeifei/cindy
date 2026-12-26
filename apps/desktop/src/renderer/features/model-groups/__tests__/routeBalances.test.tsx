@@ -2636,17 +2636,54 @@ describe('credits left on spent OpenAI subscriptions', () => {
     ...extra,
   });
   const pool = (...accounts: SubscriptionAccountView[]): SubscriptionPoolView => ({ providerId: 'openai', configured: true, strategy: 'expiring', accounts });
-  const graphOf = (local: SubscriptionPoolView, remote?: SubscriptionPoolView) => {
+  const graphInput = (local: SubscriptionPoolView, remote?: SubscriptionPoolView): RelationGraphInput => {
     const candidate = { agentKind: 'codex', providerId: 'openai', model: 'sol' } as const;
-    return buildRelationGraph({
+    return {
       userRoutes: [{ id: 'r', name: 'Route', strategy: 'order', candidates: [candidate, ...(remote ? [{ ...candidate, agentDeviceId: 'laptop' }] : [])] }],
       providerRoutes: [], standalone: [], pools: new Map([['openai', local]]),
       remotePools: new Map(remote ? [['laptop\u0000openai', remote]] : []),
       shareQuota: new Map(), providerGroups: {}, providerName: () => 'OpenAI', providerIcon: () => null, payAsYouGo: () => false,
       decisions: [], liveQuota: new Map(), liveNames: new Map(), onOpenRoute: () => {}, providerOpener: null,
       namesOf: () => ({ provider: { id: 'openai', auth: { method: 'oauth', native: 'codex' } } as ProviderView, modelName: 'sol', sourceName: 'OpenAI', sourceLabel: 'OpenAI', known: true, connected: true }), t, locale: 'en',
-    });
+    };
   };
+
+  const graphOf = (local: SubscriptionPoolView, remote?: SubscriptionPoolView) => buildRelationGraph(graphInput(local, remote));
+
+  it.each(['group', 'group reference', 'reference without account keys'])('keeps the tighter subscription window on %s hover', kind => {
+    const grouped = kind !== 'reference without account keys';
+    const a = spent('a', null);
+    const b = spent('b', null);
+    if (!grouped) {
+      delete a.accountKey;
+      delete b.accountKey;
+    }
+    const bucket = a.usage!.codex!.buckets.codex!;
+    bucket.primary!.usedPercent = 86;
+    bucket.secondary!.usedPercent = 50;
+    const local = { agentKind: 'codex', providerId: 'openai', model: 'gpt-5.3-codex' } as const;
+    const target = grouped ? { ...remoteComputerGroup, model: local.model } : local;
+    const owner = { id: 'owner', name: 'Owner', strategy: 'weighted', sources: [target] } satisfies ModelGroupSourceRoute;
+    const child = { ...groupRoute, candidates: [target], parent: { id: owner.id, name: owner.name, model: local.model } };
+    const candidate = kind === 'group' ? target : { ...target, merged: { id: owner.id, model: local.model } };
+    const key = remoteAccountPoolKey({ deviceId: remoteComputerGroup.agentDeviceId, providerId: remoteComputerGroup.providerId });
+    const graph = buildRelationGraph({
+      ...graphInput(grouped ? pool(a) : pool(a, b), grouped ? pool({ ...a, id: 'remote' }) : undefined),
+      remoteGroupQuotaMembers: new Map([[key, [computer('laptop')]]]),
+      userRoutes: [{ ...groupRoute, candidates: [candidate] }, { ...groupRoute, id: 'local', candidates: [local] }],
+      providerRoutes: kind === 'group' ? [] : [{ route: owner, children: [child] }],
+    });
+    const nodes = new Map([...graph.groups.flatMap(group => [...group.routes, ...group.sources]), ...graph.accounts].map(node => [node.id, node]));
+    const traversal = createRelationGraphTraversal(graph.edges, nodes);
+    const id = 'account:openai\u0000a';
+    expect(nodes.get(id)?.subscriptionQuota?.left).toBe(14);
+    const route = routeBalanceKey(groupRoute.id);
+    const source = graph.edges.find(edge => edge.from === route)!.to;
+    for (const hover of [route, source]) {
+      expect(traversal.accountBalance(hover).get(id)).toEqual({ left: 14, exhausted: false });
+      if (!grouped) expect(traversal.accountBalance(hover).get('account:openai\u0000b')).toEqual({ left: 0, exhausted: true });
+    }
+  });
 
   it('keeps the tighter remote subscription window visible with zero credits', () => {
     const remote = spent('remote', { hasCredits: false, unlimited: false, balance: '0' });

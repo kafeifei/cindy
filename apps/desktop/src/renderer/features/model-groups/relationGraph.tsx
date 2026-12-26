@@ -362,6 +362,20 @@ function relatedGraph(
 
 type ScopedAccountBalance = { left: number | null; exhausted?: boolean };
 
+function mergeScopedBalance(node: MapNode, id: string, left: number, exhausted?: boolean) {
+  node.scopedLeft ??= {};
+  const values = node.scopedLeft;
+  const previous = values[id];
+  if (previous !== undefined && previous < left) return;
+  values[id] = left;
+  if (exhausted !== undefined) {
+    node.scopedExhausted ??= {};
+    node.scopedExhausted[id] = exhausted || (previous === left && node.scopedExhausted[id] === true);
+  } else if (node.scopedExhausted && previous !== left) {
+    delete node.scopedExhausted[id];
+  }
+}
+
 function scopedAccountBalance(
   id: string,
   next: ReadonlyMap<string, readonly MapEdge[]>,
@@ -2316,8 +2330,7 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
           }
           node.scopedResetSoon = scopedOwner.resetSoon ?? [];
           referenceCards.set(node.id, scopedOwner.usageCard ?? null);
-          const memberScopedLeft: Record<string, number> = {};
-          const memberScopedExhausted: Record<string, boolean> = {};
+          node.scopedLeft = {};
           const sourceBalances = new Map<string, ScopedAccountBalance>();
           for (const sourceNode of sub.groups.flatMap((group) => group.sources)) {
             sourceBalances.set(sourceNode.id, {
@@ -2326,31 +2339,20 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
             });
             if (!sourceNode.scopedLeft) continue;
             for (const [accountId, value] of Object.entries(sourceNode.scopedLeft)) {
-              const previous = memberScopedLeft[accountId];
-              if (previous !== undefined && previous < value) continue;
-              memberScopedLeft[accountId] = value;
-              const exhausted = sourceNode.scopedExhausted?.[accountId];
-              if (exhausted !== undefined) {
-                memberScopedExhausted[accountId] = exhausted
-                  || (previous === value && memberScopedExhausted[accountId] === true);
-              } else if (previous === undefined || value < previous) {
-                delete memberScopedExhausted[accountId];
-              }
+              mergeScopedBalance(node, accountId, value, sourceNode.scopedExhausted?.[accountId]);
             }
           }
           const groupAccountIds = new Set(sub.edges.filter(edge => edge.displayOnly === 'remoteGroup').map(edge => edge.to));
           const ordinaryAccountIds = new Set(sub.edges.filter(edge => edge.displayOnly !== 'remoteGroup').map(edge => edge.to));
           const groupLogins = new Map<string, string>();
-          const refScopedLeft: Record<string, number> = {};
           for (const account of sub.accounts) {
             const fromGroup = groupAccountIds.has(account.id);
             if (fromGroup && account.verifiedAccountKey) groupLogins.set(account.id, account.verifiedAccountKey);
-            if (account.left != null && (!fromGroup || ordinaryAccountIds.has(account.id))) refScopedLeft[account.id] = account.left;
+            if (node.scopedLeft[account.id] !== undefined || (fromGroup && !ordinaryAccountIds.has(account.id))) continue;
+            const left = account.subscriptionQuota?.left ?? account.left;
+            if (left != null) mergeScopedBalance(node, account.id, left, account.subscriptionQuota?.exhausted);
           }
           if (groupLogins.size) referenceGroupAccounts.set(node, groupLogins);
-          Object.assign(refScopedLeft, memberScopedLeft);
-          node.scopedLeft = refScopedLeft;
-          if (Object.keys(memberScopedExhausted).length > 0) node.scopedExhausted = memberScopedExhausted;
           referenceSourceBalances.set(node, sourceBalances);
           continue;
         }
@@ -2514,8 +2516,7 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
     if (remoteGroupAccounts.size > 0) {
       const groupOnly = new Set<string>();
       for (const { node, candidate, accounts: members } of remoteGroupAccounts.values()) {
-        const scopedLeft: Record<string, number> = {};
-        node.scopedLeft = scopedLeft;
+        node.scopedLeft = {};
         for (const { deviceId, providerId, account, index, left, model, unavailable } of members) {
           const login = account.accountKey;
           const firstLocal = login ? singleByLogin.get(login) : undefined;
@@ -2549,14 +2550,16 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
             Object.assign(cell, independent?.open ? { open: independent.open, openLabel: independent.openLabel }
               : openProvider({ providerId, ...(deviceId ? { agentDeviceId: deviceId } : {}) }, cell.name));
           }
-          if (groupOnly.has(cell.id) && left !== null) cell.left = Math.min(cell.left ?? left, left);
+          const quota = scopedCodexQuota(account, node.quotaModels ?? [model]);
+          const remaining = quota?.left ?? left;
+          if (groupOnly.has(cell.id) && remaining !== null) cell.left = Math.min(cell.left ?? remaining, remaining);
           const deviceNames = locations.get(cell.id) ?? new Map<string | null, string>();
           if ((localKey || (firstLocal && !firstLocal.paused)) && !deviceNames.has(null)) deviceNames.set(null, t('providerGroup.member.local'));
           if (known?.deviceId && known.location && known.key === cell.id.slice('account:'.length)) deviceNames.set(known.deviceId, known.location);
           if (memberLocation) deviceNames.set(deviceId, memberLocation);
           locations.set(cell.id, deviceNames);
           cell.detail = deviceDetail(deviceNames);
-          if (left !== null) scopedLeft[cell.id] = Math.min(scopedLeft[cell.id] ?? left, left);
+          if (remaining !== null) mergeScopedBalance(node, cell.id, remaining, quota?.exhausted);
           addDisplayEdge(node.id, cell.id, 'remoteGroup', unavailable);
         }
       }
@@ -2566,7 +2569,7 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
           const id = displayByLogin.get(login)?.id;
           const left = scopedLeft[originalId];
           if (!id || id === originalId || left === undefined) continue;
-          scopedLeft[id] = Math.min(scopedLeft[id] ?? left, left);
+          mergeScopedBalance(node, id, left, node.scopedExhausted?.[originalId]);
         }
       }
     }
@@ -2612,15 +2615,7 @@ export function buildRelationGraph(input: RelationGraphInput): RelationGraphResu
       for (const [sourceId, { left, exhausted }] of balances) {
         const account = localSourceAccounts.get(sourceId);
         if (!account) continue;
-        const scopedLeft = reference.scopedLeft!;
-        const previous = scopedLeft[account.id];
-        if (previous !== undefined && (left === null || previous < left)) continue;
-        if (left !== null) scopedLeft[account.id] = left;
-        if (exhausted !== undefined) {
-          reference.scopedExhausted ??= {};
-          reference.scopedExhausted[account.id] = exhausted
-            || (previous === left && reference.scopedExhausted[account.id] === true);
-        }
+        if (left !== null) mergeScopedBalance(reference, account.id, left, exhausted);
       }
     }
     const sourceRank = new Map(graphSources.map((node, index) => [node.id, index]));
