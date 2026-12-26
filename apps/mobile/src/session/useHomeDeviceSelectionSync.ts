@@ -190,7 +190,6 @@ export function useHomeDeviceSelectionCleanup(input: {
       && selectionRelayRoute === getSelfHostedRelayRouteGeneration()
       && selectionAgentNetGeneration === getMobileAgentNetPreferences().generation;
     if (!isSelectionScopeCurrent()) return;
-    // A previous directory can still be visible and settled while the new roster loads.
     if (!selectedDeviceDeleted && (!listVisible || completeRosterRoute !== selectionRelayRoute)) return;
     const missing = selectedDeviceDeleted || home.selectedDeviceId === null;
     let restoredUnavailable = false;
