@@ -510,7 +510,6 @@ describe('local file recovery and source gates through production IPC callbacks'
       updateLocalGhostPackageLocked,
       installAndDock: vi.fn(),
       isSameGhostMutationOwner: () => true,
-      markGhostRecommendationInstalled: vi.fn(),
       broadcastGhostsChanged: vi.fn(),
       log: { warn: vi.fn() },
     });

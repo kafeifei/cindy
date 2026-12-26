@@ -9084,12 +9084,12 @@ export async function installOrUpdateLocalGhostPackageFromForge(
           namespace: forgeNamespace,
           beforeStart: recordDebugConfirmation,
         }).then((installedGhost) => {
-          try {
-            markGhostRecommendationInstalled(installedGhostStoragePart(installedGhost));
-          } catch {
-            log.warn('ghost recommendation install history unavailable');
-          }
           if (expected.isCurrent?.() !== false && isSameGhostMutationOwner(expected.mutationOwner)) {
+            try {
+              markGhostRecommendationInstalled(installedGhostStoragePart(installedGhost));
+            } catch {
+              log.warn('ghost recommendation install history unavailable');
+            }
             try {
               broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
             } catch {
@@ -9874,11 +9874,6 @@ export async function installLocalPluginSharePackage(file: string, options: {
       consent: { decision: consent, manifest: inspected.manifest }, beforePackagePlacement: options.assertCurrent });
     if (isSameGhostMutationOwner(owner)) {
       try {
-        markGhostRecommendationInstalled(installedGhostStoragePart(installed));
-      } catch {
-        log.warn('ghost recommendation install history unavailable');
-      }
-      try {
         broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
       } catch {
         log.warn('failed to refresh plugin list after share installation');
@@ -9922,14 +9917,9 @@ async function installRemoteGhostFile(peer: string, attachment: string, target: 
       if (existing) await withGhostInstallLock(inspected.manifest.id, () => updateLocalGhostPackageLocked(
         manager, file, inspected, inspected.packageSha256, token!, installedGhostStoragePart(existing), consent, undefined, current, updateSource?.sourceChanged));
       else {
-        const installed = await installAndDock(manager, file, { ghostId: inspected.manifest.id, namespace: LOCAL_PLUGIN_NAMESPACE, enable: true,
+        await installAndDock(manager, file, { ghostId: inspected.manifest.id, namespace: LOCAL_PLUGIN_NAMESPACE, enable: true,
           expectedPackageSha256: inspected.packageSha256, consent: { decision: consent, manifest: inspected.manifest }, beforePackagePlacement: assertCurrent });
         if (isSameGhostMutationOwner(owner)) {
-          try {
-            markGhostRecommendationInstalled(installedGhostStoragePart(installed));
-          } catch {
-            log.warn('ghost recommendation install history unavailable');
-          }
           try {
             broadcastGhostsChanged(manager.list(), false, { projectionOnly: true });
           } catch {

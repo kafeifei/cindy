@@ -359,7 +359,7 @@ it.each(['new', 'update', 'cancel', 'cancel-update', 'different-bytes', 'owner-c
     }), authorizationOverrides: {} }),
     obtainGhostInstallConsent, withGhostInstallLock: async (_id: string, run: () => unknown) => run(),
     installAndDock: install, updateLocalGhostPackageLocked: update,
-    isSameGhostMutationOwner: () => true, markGhostRecommendationInstalled() {}, broadcastGhostsChanged() {},
+    isSameGhostMutationOwner: () => true, broadcastGhostsChanged() {},
   }).installLocalPluginSharePackage;
   const result = entry('/tmp/shared.cindy', { ghostId: 'helper', version: '1.0.0', sha256: digest, prompt,
     assertCurrent() { if (!current) throw new Error('OWNER_CHANGED'); } });
@@ -407,7 +407,7 @@ it.each([false, true])('commits a shared archive with its exact digest (missing 
       throwInstallError: (value: { reason: string }) => { throw new Error(value.reason); },
       throwIpcError: (code: string) => { throw new Error(code); },
       recordGhostAdded() {}, installedGhostStoragePart, spawnIfResident() {}, bindPluginUsage: async () => {}, log: { warn() {} },
-      isSameGhostMutationOwner: () => true, markGhostRecommendationInstalled() {}, broadcastGhostsChanged() {},
+      isSameGhostMutationOwner: () => true, broadcastGhostsChanged() {},
     }).installLocalPluginSharePackage;
     const installed = await install(file, { ghostId: 'shared-example', version: '1.0.0', sha256, prompt: async () => true, assertCurrent() {} });
     expect(installed.approval.state).toBe('approved');
@@ -515,7 +515,7 @@ it('keeps remote share installation separate from later page capability approval
       rejectReservedGhostId() {}, rejectBrokerWithoutDeclaredRedirectPort() {}, rejectUnauthorizedTokenBroker() {},
       throwInstallError: (value: { reason: string }) => { throw new Error(value.reason); },
       recordGhostAdded() {}, installedGhostStoragePart, spawnIfResident() {}, bindPluginUsage: async () => {}, log: { warn() {} },
-      isSameGhostMutationOwner: () => true, markGhostRecommendationInstalled() {},
+      isSameGhostMutationOwner: () => true,
       findGhostForInstanceId: (id: string) => manager.findInstalledInstance(id), pluginHasToolUi, ghostPermissionItems,
       getDeepLinkMainWindow: () => null, getActiveDataOwnerPushStamp: () => ({ dataOwnerId: 'viewer', ownerGeneration: 1 }),
       isGhostBoundaryPending: () => false, taskApprovalGate: new PluginTaskApprovalGate(), broadcastGhostsChanged() {},
