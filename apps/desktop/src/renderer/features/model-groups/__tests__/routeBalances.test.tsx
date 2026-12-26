@@ -382,7 +382,7 @@ const account = (id: string, weekUsed: number, weekResetIn: number, extra: Parti
   ...extra,
 } as unknown as SubscriptionAccountView);
 
-it.each(['group', 'pool'])('drops a mixed balance after removing a %s while the picker is closed', (kind) => {
+it.each(['group', 'pool', 'local group'])('clears a stale %s balance only after the picker has loaded the new data', (kind) => {
   const providerId = 'anthropic';
   const provider = { id: providerId, name: 'Anthropic', connected: true, subscriptionAccountKeys: ['a'] };
   const config = { routes: [] };
@@ -395,6 +395,11 @@ it.each(['group', 'pool'])('drops a mixed balance after removing a %s while the 
     ] } };
     mockState.remotePools.set(remoteAccountPoolKey({ deviceId: 'pc', providerId }), pool('b'));
   } else {
+    if (kind === 'local group') {
+      mockState.groups = { [providerId]: { strategy: 'weighted', autoSwitch: true, members: [
+        { kind: 'local', providerId, weight: 1, limit: 4 },
+      ] } };
+    }
     mockState.providers = [{ ...provider, subscriptionAccountKeys: ['a', 'b'] }];
     mockState.pools.set(providerId, { providerId, accounts: [account('a', 60, HOUR), account('b', 60, HOUR)] });
   }
@@ -414,9 +419,16 @@ it.each(['group', 'pool'])('drops a mixed balance after removing a %s while the 
   expect(seen.every(value => value === 40)).toBe(true);
   view.rerender(picker(false));
 
-  mockState.providers = [provider];
-  mockState.groups = {};
-  mockState.groupsLoading = kind === 'group';
+  if (kind === 'local group') {
+    mockState.pools.delete(providerId);
+    view.rerender(picker(true));
+    expect(seen.at(-1)).toBe(40);
+    mockState.pools.set(providerId, pool('a'));
+  } else {
+    mockState.providers = [provider];
+    mockState.groups = {};
+    mockState.groupsLoading = kind === 'group';
+  }
   view.rerender(picker(true));
   if (mockState.groupsLoading) {
     expect(seen.at(-1)).toBe(40);
