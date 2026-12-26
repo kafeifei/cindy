@@ -204,11 +204,12 @@ export function createChatServerReadsRuntime(ports: ChatServerReadsPorts): ChatS
     ]);
     const { projection } = s.identity;
     const members = state.members;
+    const ownerMembers = state.room.assistant === false ? members.filter(member => !projection.isAssistant(member)) : members;
     const device = state.room.assistant_device_id ?? null;
-    const [rootView] = projection.messageViews(room, [root], members, members, device);
+    const [rootView] = projection.messageViews(room, [root], members, ownerMembers, device);
     if (!rootView) throw Error('CHAT_RESPONSE_INVALID');
     const shown = projection.shownMessages([...page].reverse(), members, device);
-    const replies = projection.messageViews(room, shown, members, members, device);
+    const replies = projection.messageViews(room, shown, members, ownerMembers, device);
     const sequences = page.map(message => Number(message.seq));
     const position = state.reads?.find(read => read.thread_key === root.id);
     const following = i.before || !state.reads ? undefined : position?.following === true;
