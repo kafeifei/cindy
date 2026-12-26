@@ -27,7 +27,18 @@ async function createProjectSyncFixture(
   t: TestContext, ownerId: string, options: { initialAliases?: readonly string[]; alias: string },
 ) {
   const profile = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'official-project-ports-sync-')));
-  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  let closeRuntime: (() => Promise<void>) | undefined;
+  let restorePorts: (() => void) | undefined;
+  let closeDatabase: (() => void) | undefined;
+  t.after(async () => {
+    try {
+      await closeRuntime?.();
+    } finally {
+      restorePorts?.();
+      closeDatabase?.();
+      fs.rmSync(profile, { recursive: true, force: true });
+    }
+  });
   configureHostOwner({ userDataDir: profile, ownerId });
   const layout = hostRuntimeLayout();
   configureSqliteVecExtPath(layout.sqliteVecPath);
@@ -37,6 +48,10 @@ async function createProjectSyncFixture(
   });
   const client = createDbClientForHandle(opened);
   setCurrentDbClient(client, ownerId);
+  closeDatabase = () => {
+    clearCurrentDbClient(client);
+    opened.db.close();
+  };
   const ownerRoot = ownerScopedUserDataPath();
   const projectDir = path.join(profile, 'project-alpha');
   fs.mkdirSync(projectDir, { recursive: true });
@@ -48,7 +63,7 @@ async function createProjectSyncFixture(
   fs.writeFileSync(path.join(ownerRoot, HOST_PREVIEW_OFFICIAL_SETTINGS_FILE), JSON.stringify({
     version: 2, urlOverride: null, workspaces, accounts: {},
   }));
-  const restorePorts = bindImRuntimePorts({ readDefaults: () => structuredClone(IM_DEFAULT_SETTINGS) } as never);
+  restorePorts = bindImRuntimePorts({ readDefaults: () => structuredClone(IM_DEFAULT_SETTINGS) } as never);
   const stamp = getActiveDataOwnerPushStamp();
   const runtime = createHostOfficialTelegramRuntime({
     owner: {}, ownerRoot, isCurrent: () => getActiveDataOwnerPushStamp().ownerGeneration === stamp.ownerGeneration,
@@ -58,12 +73,7 @@ async function createProjectSyncFixture(
     input: { profileHoldGeneration: () => 0 }, readHiddenProjects: () => [], listProviders: async () => [],
     publish() {}, isBusyForArchive: () => false,
   } as unknown as RuntimePorts);
-  t.after(async () => {
-    await runtime.close();
-    restorePorts();
-    clearCurrentDbClient(client);
-    opened.db.close();
-  });
+  closeRuntime = () => runtime.close();
   runtime.start();
   const installed = getImProjectPorts();
   assert.ok(installed);
@@ -71,48 +81,7 @@ async function createProjectSyncFixture(
 }
 
 test('the official runtime syncs owner projects into the ports with no official channel enabled', async t => {
-  const profile = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'official-project-ports-sync-')));
-  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
-  const ownerId = 'project-ports-sync-owner';
-  configureHostOwner({ userDataDir: profile, ownerId });
-  const layout = hostRuntimeLayout();
-  configureSqliteVecExtPath(layout.sqliteVecPath);
-  const opened = await openOwnerDatabase({
-    userDataDir: profile, ownerId, isPackaged: false,
-    drizzleDir: layout.drizzleDir, sqliteVecExtPath: layout.sqliteVecPath,
-  });
-  const client = createDbClientForHandle(opened);
-  setCurrentDbClient(client, ownerId);
-  t.after(() => {
-    clearCurrentDbClient(client);
-    opened.db.close();
-  });
-  const ownerRoot = ownerScopedUserDataPath();
-  const projectDir = path.join(profile, 'project-alpha');
-  fs.mkdirSync(projectDir, { recursive: true });
-  fs.mkdirSync(ownerRoot, { recursive: true });
-  const now = Date.now();
-  await client.drizzle.insert(recentWorkdirs).values({ path: projectDir, lastUsedAt: now });
-  await client.drizzle.insert(projectAliases).values({ projectKey: `local:${projectDir}`, alias: 'alpha', updatedAt: now });
-  fs.writeFileSync(path.join(ownerRoot, HOST_PREVIEW_OFFICIAL_SETTINGS_FILE), JSON.stringify({
-    version: 2, urlOverride: null, workspaces: {}, accounts: {},
-  }));
-  t.after(bindImRuntimePorts({ readDefaults: () => structuredClone(IM_DEFAULT_SETTINGS) } as never));
-
-  const stamp = getActiveDataOwnerPushStamp();
-  const runtime = createHostOfficialTelegramRuntime({
-    owner: {}, ownerRoot, isCurrent: () => getActiveDataOwnerPushStamp().ownerGeneration === stamp.ownerGeneration,
-    assertWritable() {}, accountFingerprint: 'fixture-account', agents: [], deviceInfo: {},
-    getAuthToken: async () => null, refreshAuthToken: async () => null, getTelegramUrl: () => '',
-    createTransport: () => ({ send: () => false, close() {}, connect() {} }),
-    input: { profileHoldGeneration: () => 0 }, readHiddenProjects: () => [], listProviders: async () => [],
-    publish() {}, isBusyForArchive: () => false,
-  } as unknown as RuntimePorts);
-  t.after(() => runtime.close());
-
-  runtime.start();
-  const installed = getImProjectPorts();
-  assert.ok(installed);
+  const { projectDir, installed } = await createProjectSyncFixture(t, 'project-ports-sync-owner', { alias: 'alpha' });
   assert.deepEqual(installed.projectWorkspaces(), {});
 
   await syncImProjectWorkspaces();
