@@ -1,9 +1,47 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HistoryViewController, projectHistoryView } from '@cindy/maker-shared/message-window';
 import { buildMobileHistoryRenderItems } from '../session/mobileHistoryRender';
 import type { RemoteMessage } from '../session/types';
 
 describe('completed lazy work history on mobile', () => {
+  it('refreshes cached work duration when only the outline changes during streaming', async () => {
+    const row = (minute: number, role: RemoteMessage['role'], content: unknown, extra: Partial<RemoteMessage> = {}): RemoteMessage => ({
+      id: `id-${minute}`, clientId: `history-${minute}`, sessionId: 'session', role, content, toolUseId: null, agentMeta: null,
+      createdAt: new Date(Date.UTC(2026, 9, 30) + minute * 60_000).toISOString(), ...extra,
+    });
+    const thought = (minute: number) => row(minute, 'thinking', { text: 'Planning', durationMs: 0 });
+    const messages = [
+      thought(3),
+      row(6, 'tool_use', { toolName: 'Read', toolUseId: 'read', input: {} }, { toolUseId: 'read' }),
+      row(9, 'tool_result', 'a'.repeat(220_000), { toolUseId: 'read' }),
+    ];
+    const rows = [row(0, 'user', 'Check the build'), ...messages];
+    const items = projectHistoryView(rows, false, true);
+    const view = new HistoryViewController<RemoteMessage>({
+      page: async () => ({ version: 1, items, hasMore: false, nextCursor: null }),
+      details: async () => ({ version: 1, messages, hasMore: false, nextCursor: null }),
+      expanded: async () => undefined,
+    });
+    const live = [row(80, 'user', 'Continue'), row(81, 'assistant', 'Checking', { agentMeta: { isStreaming: true } })];
+    const key = 'work-history-3';
+    try {
+      await view.refresh();
+      view.setExpanded(key, true);
+      await vi.waitFor(() => expect(view.getSnapshot().details.get(key)?.complete).toBe(true));
+      const snapshot = view.getSnapshot();
+      const durations = (...extra: RemoteMessage[]) => buildMobileHistoryRenderItems({
+        view, snapshot: { ...snapshot, items: projectHistoryView([...rows, ...extra], false, true) },
+        messages: live, streaming: true, sessionId: 'session', localUserClientIds: new Set([live[0].clientId]),
+      }).flatMap(item => item.type === 'work_group' ? [item.durationMs] : []);
+      expect(durations()).toEqual([9 * 60_000]);
+      expect(durations(thought(20))).toEqual([20 * 60_000]);
+      expect(durations(thought(20), thought(35))).toEqual([35 * 60_000]);
+      expect(durations()).toEqual([9 * 60_000]);
+    } finally {
+      view.setActive(false);
+    }
+  });
+
   it.each([
     { idleGap: false, withoutReply: false },
     { idleGap: true, withoutReply: false },
