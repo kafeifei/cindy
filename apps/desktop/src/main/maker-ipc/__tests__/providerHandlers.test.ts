@@ -4906,6 +4906,23 @@ describe('provider:test-connection handler', () => {
     });
   });
 
+  const savedProbeRoute = { baseUrl: 'https://saved.example/v1', modelsUrl: null, authMethod: 'apiKey' as const };
+  it.each([
+    null,
+    { ...savedProbeRoute, authMethod: 'oauth' as const },
+    { ...savedProbeRoute, baseUrl: 'https://other.example/v1' },
+    { ...savedProbeRoute, modelsUrl: 'https://other.example/models' },
+  ])('does not read saved headers for an incompatible route %j', async route => {
+    const harness = new IpcHarness();
+    const deps = makeDeps({ readSavedProviderRoute: () => route });
+    registerProviderHandlers(harness, deps);
+    await harness.invoke(MAKER_INVOKE.PROVIDER_TEST_CONNECTION, {
+      kind: 'adhoc', savedProviderId: 'saved-1',
+      spec: { agent: 'codex', baseUrl: savedProbeRoute.baseUrl, modelId: 'm', authMethod: 'apiKey' },
+    });
+    expect(deps.readCustomProviderHeadersForMutation).not.toHaveBeenCalled();
+  });
+
   it('backfills saved custom headers into an adhoc probe with case-insensitive explicit overrides', async () => {
     const harness = new IpcHarness();
     const testConnection = vi.fn(async () => ({ ok: true as const, latencyMs: 1 }));
@@ -4919,6 +4936,7 @@ describe('provider:test-connection handler', () => {
     }));
     registerProviderHandlers(harness, makeDeps({
       testConnection,
+      readSavedProviderRoute: () => savedProbeRoute,
       readCustomProviderHeadersForMutation,
     }));
 
@@ -4962,6 +4980,7 @@ describe('provider:test-connection handler', () => {
     const testConnection = vi.fn(async () => ({ ok: true as const, latencyMs: 1 }));
     registerProviderHandlers(harness, makeDeps({
       testConnection,
+      readSavedProviderRoute: () => savedProbeRoute,
       readCustomProviderHeadersForMutation: vi.fn(readHeaders),
     }));
 

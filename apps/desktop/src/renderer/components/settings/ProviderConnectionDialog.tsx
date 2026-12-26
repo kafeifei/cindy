@@ -1550,8 +1550,8 @@ export function ProviderConnectionDialog({
       savedBaseline &&
       initial.runtimes[agent]?.headersState === 'configured' &&
       authMode === 'apiKey' &&
-      rf.baseUrl.trim() === savedBaseline.baseUrl.trim() &&
-      rf.modelsUrl.trim() === savedBaseline.modelsUrl.trim(),
+      baseUrl.trim() === savedBaseline.baseUrl.trim() &&
+      modelFetchCanReuseSavedCredentials(rf, savedBaseline, authMode),
     );
     const canSendApiKey =
       authMode !== 'apiKey' ||
@@ -1583,7 +1583,10 @@ export function ProviderConnectionDialog({
           ? { kind: 'saved', providerId: initial!.id, agent }
           : {
               kind: 'adhoc',
-              ...(reuseSavedHeaders ? { savedProviderId: initial!.id } : {}),
+              ...(reuseSavedHeaders ? {
+                savedProviderId: initial!.id,
+                ...(rf.modelsUrl.trim() ? { savedModelsUrl: rf.modelsUrl.trim() } : {}),
+              } : {}),
               ...(requestId ? { requestId, ...(automatic ? { strategy: 'auto' as const } : {}) } : {}),
               spec: {
                 agent,

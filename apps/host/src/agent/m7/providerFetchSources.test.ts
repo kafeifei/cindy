@@ -140,6 +140,18 @@ test('connection checks exercise compatible wire protocols and refuse SDK-owned 
   }
 });
 
+test('adhoc probes never forward stored headers to a different route or auth mode', async t => {
+  const f = await fixture(t);
+  for (const change of [{ baseUrl: f.url + '/other' }, { authMethod: 'none' as const }]) {
+    const index = f.requests.length;
+    await f.sources.testConnection(f.makeCaller(), {
+      kind: 'adhoc', savedProviderId: 'fixture',
+      spec: { ...f.spec, ...change, modelId: 'model', wireProtocol: 'openai-chat' },
+    });
+    assert.equal(f.requests[index]!.headers['x-saved'], undefined);
+  }
+});
+
 test('adhoc connection probes reuse saved custom headers with explicit overrides and stripped credentials', async t => {
   const f = await fixture(t);
   f.state.savedHeaders = {

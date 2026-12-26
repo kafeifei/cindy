@@ -233,7 +233,7 @@ export interface ProviderHandlerDeps extends ProviderMutationDeps {
   readSavedProviderRoute(
     providerId: string,
     agent: AgentKind,
-  ): { baseUrl: string; modelsUrl: string | null; catalogPresetId?: string } | null;
+  ): { baseUrl: string; modelsUrl: string | null; catalogPresetId?: string; authMethod?: ProviderProbeSpec['authMethod'] } | null;
   scanLocalCli(includeLocalPi?: boolean): Promise<LocalCliDetection[]>;
   setModelsDisabled(providerId: string, modelIds: readonly string[], disabled: boolean): void;
   setProviderDisabled(providerId: string, disabled: boolean): void;
@@ -310,6 +310,7 @@ function parseTestInput(input: unknown): ProviderTestInput | null {
       if (typeof i.savedProviderId !== 'string' || !/^[a-z0-9_-]+$/.test(i.savedProviderId))
         return null;
     }
+    if (i.savedModelsUrl !== undefined && (typeof i.savedModelsUrl !== 'string' || i.savedModelsUrl.length > 4096)) return null;
     const spec = s as Record<string, unknown>;
     if (typeof spec.agent !== 'string' || !VALID_AGENTS.includes(spec.agent)) return null;
     if (typeof spec.authMethod !== 'string' || !VALID_ADHOC_AUTH_METHODS.includes(spec.authMethod))
@@ -347,6 +348,7 @@ function parseTestInput(input: unknown): ProviderTestInput | null {
     return {
       kind: 'adhoc', ...options,
       ...(typeof i.savedProviderId === 'string' ? { savedProviderId: i.savedProviderId } : {}),
+      ...(typeof i.savedModelsUrl === 'string' ? { savedModelsUrl: i.savedModelsUrl } : {}),
       spec: {
         agent: spec.agent as AgentKind,
         baseUrl: spec.baseUrl,
@@ -1771,11 +1773,16 @@ export function registerProviderHandlers(
       assertProviderConfigStable(parsed.savedProviderId);
       let storedHeaders: Record<string, string> | null = null;
       try {
-        const snapshot = deps.readCustomProviderHeadersForMutation(
-          parsed.savedProviderId,
-          parsed.spec.agent,
-        );
-        storedHeaders = typeof snapshot === 'symbol' ? null : snapshot;
+        const route = deps.readSavedProviderRoute(runtimeCustomProviderId(parsed.savedProviderId), parsed.spec.agent);
+        if (route?.authMethod === 'apiKey' && parsed.spec.authMethod === 'apiKey'
+            && route.baseUrl.trim() === parsed.spec.baseUrl.trim()
+            && (route.modelsUrl?.trim() || '') === (parsed.savedModelsUrl ?? '')) {
+          const snapshot = deps.readCustomProviderHeadersForMutation(
+            storedCustomProviderId(parsed.savedProviderId),
+            parsed.spec.agent,
+          );
+          storedHeaders = typeof snapshot === 'symbol' ? null : snapshot;
+        }
       } catch {
         storedHeaders = null;
       }

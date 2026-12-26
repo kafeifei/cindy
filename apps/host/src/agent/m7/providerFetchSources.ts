@@ -196,7 +196,12 @@ export function createProviderFetchSources(ports: Ports) {
           assertProbeApi: supportedApi,
         });
         let probeInput = input;
-        if (input.kind === 'adhoc' && input.savedProviderId) {
+        const saved = input.kind === 'adhoc' && input.savedProviderId ? provider(input.savedProviderId) : undefined;
+        const route = input.kind === 'adhoc' ? saved?.routing[input.spec.agent] : undefined;
+        if (input.kind === 'adhoc' && input.savedProviderId && input.spec.authMethod === 'apiKey'
+            && saved?.auth.method === 'apiKey' && route && !route.disabled
+            && route.upstream.trim() === input.spec.baseUrl.trim()
+            && (route.modelsUrl?.trim() || '') === (input.savedModelsUrl ?? '')) {
           let storedHeaders: Record<string, string> | null = null;
           try {
             const snapshot = ports.readHeaders(input.savedProviderId, input.spec.agent);
