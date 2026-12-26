@@ -8314,7 +8314,6 @@ export class AgentInputCoordinator {
           && !this.deps.scheduledModelFallbackAllowed?.(sessionId, item))));
       latest.activeTurn = null;
       if (!latest.pendingQueue.some((q) => q.clientId === item.clientId)) {
-        // Keep an explicit retry at the dispatch head even after the skipped report wakes.
         const pinForRetry = active.skippedDeferredReport && blockStartupRecovery;
         this.restoreBatchRows(latest, [item], pinForRetry ? undefined : active.queueOrderAtPickup);
       }
