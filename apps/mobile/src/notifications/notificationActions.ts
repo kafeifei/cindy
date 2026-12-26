@@ -194,9 +194,13 @@ function notificationDecision(
   const text = question.question.trim();
   const full = [text, ...labels.map((label, index) => `${index + 1}. ${label}`)].join('\n');
   const body = truncateNotifyText(full, NOTIFY_BODY_MAX_LENGTH);
-  if (body.length < full.length
-    ? shownQuestion !== truncateNotifyText(text, NOTIFY_ACTION_QUESTION_MAX_LENGTH) || shownBody !== body
-    : shownQuestion !== undefined || shownBody !== full) return null;
+  const expectedQuestion = body.length < full.length ? truncateNotifyText(text, NOTIFY_ACTION_QUESTION_MAX_LENGTH) : undefined;
+  if (shownQuestion !== expectedQuestion) return null;
+  if (shownBody !== body) {
+    // Agent-Net retries oversized notifications with shorter bodies measured in code points.
+    const characters = Array.from(body);
+    if (![160, 140, 80].some(limit => shownBody === characters.slice(0, limit).join(''))) return null;
+  }
   const offered = labels.length > 0 && labels.length <= NOTIFY_ACTION_MAX_OPTIONS
     && labels.every((label) => label.length <= NOTIFY_ACTION_OPTION_MAX_LENGTH && !hasControlCharacter(label));
   if (!offered && question.answerConstraints?.choices) return null;
