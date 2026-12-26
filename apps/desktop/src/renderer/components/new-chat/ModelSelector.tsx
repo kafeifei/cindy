@@ -1876,7 +1876,6 @@ function ModelSelectorContentView({
   const selfDeviceId = remoteAgent?.selfDeviceId ?? null;
   const currentAgentDeviceId = remoteAgent?.currentAgentDeviceId ?? null;
   const { clientMode: hostClientMode, agentDeviceUnavailable, providerGroupsUnavailable } = useHostClientTargets();
-  // Only task routes execute against the selected source. Model defaults may just borrow its catalog.
   const selectsTaskRoute = purpose === 'chat' || purpose === 'task-config' || purpose === 'im-config'
     || purpose === 'one-shot' || purpose === 'route-source';
   const sourceBlockedReason = useCallback(
