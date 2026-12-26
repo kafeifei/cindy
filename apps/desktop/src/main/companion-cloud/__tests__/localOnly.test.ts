@@ -655,16 +655,10 @@ describe('turning a companion\'s cloud sync off and on', () => {
     expect(cached).toEqual(first);
     expect(prefReads).toBe(1);
 
-    const headStart = Date.now();
     const headPending = t.runtime.readOwnRoomHistory('bot_other');
-    await vi.advanceTimersByTimeAsync(8_000);
-    const headTimedOut = await headPending;
-    expect(Date.now() - headStart).toBe(8_000);
-    expect(headTimedOut).toEqual({
-      messages: [],
-      incomplete: false,
-      failed: { teammateId: 'bot_other', teammateName: 'Other', code: 'TIMEOUT' },
-    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prefReads).toBe(1);
+    expect(await headPending).toEqual(first);
 
     await vi.advanceTimersByTimeAsync(30_000);
     const expiredStart = Date.now();
@@ -701,16 +695,18 @@ describe('turning a companion\'s cloud sync off and on', () => {
     });
   });
 
-  it('bounds remote clear-boundary reads when head cache is fresh and refreshes when boundary advances', async () => {
+  it.each([undefined, '3'])('rejects cached remote history after transcript observes a newer boundary (before %s)', async before => {
     vi.useFakeTimers();
     const baseMs = Date.parse('2026-08-10T00:00:00Z');
     let clearAt = baseMs + 10_000;
+    let offline = false;
     let historyCalls = 0;
     const row = (id: string, seq: number, at: number, text: string) => ({
       id, seq: String(seq), authorId: 'human', createdAt: new Date(at).toISOString(), content: [{ type: 'text', text }],
     });
     const t = setup({
       handler: (route, method) => {
+        if (offline) throw new Error('NETWORK');
         if (route === '/preferences' && method === 'GET') {
           return [{ key: 'companion.session-clear.v1', value: { clearedAtMs: clearAt }, revision: 1 }];
         }
@@ -728,12 +724,20 @@ describe('turning a companion\'s cloud sync off and on', () => {
     expect(first?.messages.map(m => m.id)).toEqual(['new']);
     expect(historyCalls).toBe(1);
 
-    const unchanged = await t.runtime.readOwnRoomHistory('bot_other');
+    offline = true;
+    const unchanged = await t.runtime.readOwnRoomHistory('bot_other', before);
     expect(unchanged).toEqual(first);
     expect(historyCalls).toBe(1);
 
+    offline = false;
     clearAt = baseMs + 20_000;
-    const cleared = await t.runtime.readOwnRoomHistory('bot_other');
+    await t.runtime.transcript('bot_other');
+    offline = true;
+    const stale = await t.runtime.readOwnRoomHistory('bot_other', before);
+    expect(stale?.messages).toEqual([]);
+    expect(stale?.failed?.code).toBe('NETWORK');
+    offline = false;
+    const cleared = await t.runtime.readOwnRoomHistory('bot_other', before);
     expect(cleared?.messages).toEqual([]);
     expect(cleared?.failed).toBeNull();
   });

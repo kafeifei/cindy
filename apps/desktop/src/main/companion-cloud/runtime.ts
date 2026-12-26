@@ -40,7 +40,6 @@ import {
   createRoomScanFailureReporter,
   readCompanionRoomHistory,
   readTranscriptPage,
-  ROOM_HISTORY_READ_TIMEOUT_MS,
   searchCompanionRooms,
   type CompanionRoomHistoryResult,
   type CompanionRoomSearchFilter,
@@ -572,11 +571,15 @@ export function startCompanionCloud(input: {
   const roomHistoryCache = new Map<string, {
     at: number;
     before: string | undefined;
+    externalId: string;
+    localSessionId: string | null;
     clearedAt: number | null;
     result: Extract<CompanionRoomHistoryResult, { failed: null }>;
   }>();
   const roomHistoryInFlight = new Map<string, {
     before: string | undefined;
+    externalId: string;
+    localSessionId: string | null;
     clearedAt: number | null | undefined;
     result: Promise<CompanionRoomHistoryResult | null>;
   }>();
@@ -616,7 +619,10 @@ export function startCompanionCloud(input: {
         : input.api;
       const run = readPreference(api, actorId, COMPANION_SESSION_CLEAR_KEY)
         .then(row => {
-          const clearedAt = row ? parseCompanionSessionClear(row.value) : null;
+          const received = row ? parseCompanionSessionClear(row.value) : null;
+          // Concurrent refreshes can finish out of order.
+          const known = remoteClearCache.get(actorId)?.clearedAt;
+          const clearedAt = known != null && (received === null || received < known) ? known : received;
           if (generation === roomHistoryGeneration) {
             remoteClearCache.set(actorId, { at: Date.now(), clearedAt });
           }
@@ -2103,102 +2109,53 @@ export function startCompanionCloud(input: {
       const cacheMatches = (entry: { at: number; before: string | undefined; result: { snapshotBefore: string } }) =>
         Date.now() - entry.at < ROOM_HISTORY_CACHE_MS
         && (before === undefined ? entry.before === undefined : entry.result.snapshotBefore === before);
-      if (localSessionId && readLocalClearedAt) {
-        const clearedAt = await readLocalClearedAt(localSessionId);
-        if (!live() || localOnly(botId)) return null;
-        const cached = roomHistoryCache.get(actor.id);
-        if (cached && cached.clearedAt === clearedAt && cacheMatches(cached)) return cached.result;
-        const pending = roomHistoryInFlight.get(actor.id);
-        if (pending && pending.before === before && pending.clearedAt === clearedAt) return pending.result;
-        const generation = roomHistoryGeneration;
-        const run = readCompanionRoomHistory(input.api, {
-          id: actor.id,
-          externalId: actor.externalId,
-          name: actor.name,
-          room: () => mirror.ensureRoom(actor.externalId, actor.id, actor.name),
-          clearedAt: async () => clearedAt,
-        }, { before, reportFailure: reportRoomScanFailure }).then((result) => {
-          if (!live() || localOnly(botId)) return null;
-          if (!result.failed && generation === roomHistoryGeneration && roomHistoryInFlight.get(actor.id)?.result === run) {
-            roomHistoryCache.set(actor.id, { at: Date.now(), before, clearedAt, result });
-          }
-          return result;
-        }).finally(() => {
-          if (roomHistoryInFlight.get(actor.id)?.result === run) roomHistoryInFlight.delete(actor.id);
-        });
-        roomHistoryInFlight.set(actor.id, { before, clearedAt, result: run });
-        return run;
-      }
-      const cached = roomHistoryCache.get(actor.id);
-      if (cached && cacheMatches(cached) && (before !== undefined || cached.result.messages.length === 0)) {
+      const localBoundary = localSessionId && readLocalClearedAt
+        ? await readLocalClearedAt(localSessionId)
+        : undefined;
+      const { id, externalId } = actor;
+      const current = () => {
+        if (!live() || localOnly(botId)) return false;
+        const active = actorOf(botId);
+        return active?.id === id && active.externalId === externalId;
+      };
+      if (!current()) return null;
+      const identity = { externalId, localSessionId };
+      const matches = (entry: typeof identity) => entry.externalId === externalId && entry.localSessionId === localSessionId;
+      const knownBoundary = () => localBoundary === undefined ? remoteClearCache.get(id)?.clearedAt : localBoundary;
+      const cached = roomHistoryCache.get(id);
+      if (cached && matches(cached) && cacheMatches(cached) && cached.clearedAt === (knownBoundary() ?? null)) {
         return cached.result;
       }
-      const pending = roomHistoryInFlight.get(actor.id);
-      if (pending && pending.before === before && pending.clearedAt === undefined) return pending.result;
-      const forceRefresh = before === undefined;
-      let resolvedClearedAt: number | null | undefined;
+      const pending = roomHistoryInFlight.get(id);
+      if (pending && matches(pending) && pending.before === before && pending.clearedAt === localBoundary) return pending.result;
       const generation = roomHistoryGeneration;
-      const readRemoteHistory = async (): Promise<{ result: CompanionRoomHistoryResult | null; shouldCache: boolean }> => {
-        const startMs = Date.now();
-        const readRemote = () => readRemoteClearedAt(actor.id, forceRefresh, undefined, { failOnError: true })
-          .then(value => { resolvedClearedAt = value; return value; });
-        if (cached && cacheMatches(cached) && before === undefined) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            const clearedAt = await Promise.race([
-              readRemote(),
-              new Promise<never>((_, reject) => {
-                timer = setTimeout(() => {
-                  reportRoomScanFailure('read', 'TIMEOUT');
-                  reject(new Error('TIMEOUT'));
-                }, ROOM_HISTORY_READ_TIMEOUT_MS);
-              }),
-            ]);
-            if (!live() || localOnly(botId)) return { result: null, shouldCache: false };
-            if (generation === roomHistoryGeneration && cached.clearedAt === clearedAt && cacheMatches(cached)) {
-              return { result: cached.result, shouldCache: false };
-            }
-          } catch (error) {
-            if (!live() || localOnly(botId)) return { result: null, shouldCache: false };
-            return {
-              result: {
-                messages: [],
-                incomplete: false,
-                failed: { teammateId: actor.externalId, teammateName: actor.name, code: errorCode(error) },
-              },
-              shouldCache: false,
-            };
-          } finally {
-            clearTimeout(timer);
-          }
+      let clearedAt = localBoundary;
+      const run = readCompanionRoomHistory(input.api, {
+        id, externalId, name: actor.name,
+        room: () => mirror.ensureRoom(externalId, id, actor.name),
+        clearedAt: async () => {
+          clearedAt = localBoundary === undefined
+            ? await readRemoteClearedAt(id, before === undefined, undefined, { failOnError: true })
+            : localBoundary;
+          return clearedAt;
+        },
+      }, { before, reportFailure: reportRoomScanFailure }).then(result => {
+        if (!current()) return null;
+        if (result.failed) return result;
+        // A search or transcript refresh may have observed a clear while pages were loading.
+        const latest = knownBoundary();
+        if (latest != null && (clearedAt == null || latest > clearedAt)) {
+          result = { ...result, messages: result.messages.filter(message => message.createdAt > latest) };
+          clearedAt = latest;
         }
-        const clearedAtFn = resolvedClearedAt !== undefined
-          ? async () => resolvedClearedAt!
-          : readRemote;
-        const result = await readCompanionRoomHistory(input.api, {
-          id: actor.id,
-          externalId: actor.externalId,
-          name: actor.name,
-          room: () => mirror.ensureRoom(actor.externalId, actor.id, actor.name),
-          clearedAt: clearedAtFn,
-        }, {
-          before,
-          timeoutMs: Math.max(0, ROOM_HISTORY_READ_TIMEOUT_MS - (Date.now() - startMs)),
-          reportFailure: reportRoomScanFailure,
-        });
-        if (!live() || localOnly(botId)) return { result: null, shouldCache: false };
-        return { result, shouldCache: !result.failed };
-      };
-      const run = readRemoteHistory().then(({ result, shouldCache }) => {
-        if (shouldCache && result && !result.failed && generation === roomHistoryGeneration
-          && roomHistoryInFlight.get(actor.id)?.result === run) {
-          roomHistoryCache.set(actor.id, { at: Date.now(), before, clearedAt: resolvedClearedAt ?? null, result });
+        if (generation === roomHistoryGeneration && roomHistoryInFlight.get(id)?.result === run) {
+          roomHistoryCache.set(id, { ...identity, at: Date.now(), before, clearedAt: clearedAt ?? null, result });
         }
         return result;
       }).finally(() => {
-        if (roomHistoryInFlight.get(actor.id)?.result === run) roomHistoryInFlight.delete(actor.id);
+        if (roomHistoryInFlight.get(id)?.result === run) roomHistoryInFlight.delete(id);
       });
-      roomHistoryInFlight.set(actor.id, { before, clearedAt: undefined, result: run });
+      roomHistoryInFlight.set(id, { ...identity, before, clearedAt: localBoundary, result: run });
       return run;
     },
 
